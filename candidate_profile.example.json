@@ -1,0 +1,35 @@
+{
+  "DadosPessoais": {
+    "NomeCompleto": "Seu Nome Completo",
+    "Email": "seu.email@exemplo.com",
+    "SenhaLinkedIn": "",
+    "Telefone": "11999999999",
+    "Cidade": "Sua Cidade",
+    "Estado": "SP",
+    "Pais": "Brasil",
+    "LinkedIn": "https://www.linkedin.com/in/seu-perfil"
+  },
+  "Expectativas": {
+    "PretensaoSalarialCLT": "5000",
+    "PretensaoSalarialPJ": "6500",
+    "DisponibilidadeInicio": "Imediata",
+    "ModeloTrabalho": "100% Remoto"
+  },
+  "TempoExperienciaAnos": {
+    "CSharp": 3,
+    "DotNet": 3,
+    "SQLServer": 3,
+    "MySQL": 2,
+    "React": 2,
+    "Angular": 1,
+    "Docker": 1,
+    "MongoDB": 1,
+    "Kubernetes": 0
+  },
+  "RespostasPadrao": {
+    "PossuiPermissaoTrabalho": "Sim",
+    "PossuiDeficiencia": "Não",
+    "NivelIngles": "Intermediário",
+    "FormacaoAcademica": "Engenharia de Software (Bacharelado)"
+  }
+}

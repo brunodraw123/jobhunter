@@ -1,0 +1,43 @@
+# .NET / Visual Studio / IDE
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.cache
+*.dbmdl
+*.jfm
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Secrets & Local Configuration
+appsettings.Development.json
+appsettings.*.local.json
+.env
+.env.*
+
+# Browser Sessions, Cookies & 2FA Temp Files
+indeed_state.json
+linkedin_state.json
+*_state.json
+code.txt
+
+# Confidential Personal Data & Resumes
+CVs/
+candidate_profile.json
+generate_hybrid_cv.py
+generate_hybrid_cv_en.py
+
+# Runtime Logs, Recordings & Debug Screenshots
+wwwroot/logs/
+wwwroot/recordings/
+wwwroot/audit_log.txt
+wwwroot/*_debug.png
+wwwroot/debug_*.png
+wwwroot/step_*.png
+wwwroot/login_screen.png
+wwwroot/submission_*.png
+*.log

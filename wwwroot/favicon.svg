@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <!-- Metallic Chrome Gradients -->
+    <linearGradient id="chromeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="35%" stop-color="#cbd5e1" />
+      <stop offset="70%" stop-color="#64748b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+
+    <linearGradient id="plateGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#94a3b8" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+
+    <linearGradient id="jawGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+
+    <radialGradient id="eyeGlowLeft" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="30%" stop-color="#ff1a40" />
+      <stop offset="85%" stop-color="#b91c1c" />
+      <stop offset="100%" stop-color="#450a0a" />
+    </radialGradient>
+
+    <radialGradient id="eyeGlowRight" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="30%" stop-color="#ff1a40" />
+      <stop offset="85%" stop-color="#b91c1c" />
+      <stop offset="100%" stop-color="#450a0a" />
+    </radialGradient>
+
+    <!-- Outer Glow for T-800 Eyes -->
+    <filter id="evilRedGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 1. Dark Cybernetic Badge Background (Guarantees crisp contrast on dark & light browser tabs) -->
+  <rect width="64" height="64" rx="14" fill="#070b12" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#ff2a55" stroke-width="1.8" stroke-opacity="0.45" />
+
+  <!-- 2. Symmetrical Side Audio Nodes / Bolts -->
+  <!-- Left Bolt -->
+  <rect x="5" y="24" width="6" height="12" rx="2" fill="url(#plateGrad)" stroke="#1e293b" stroke-width="1" />
+  <circle cx="8" cy="30" r="1.5" fill="#f8fafc" />
+  <!-- Right Bolt -->
+  <rect x="53" y="24" width="6" height="12" rx="2" fill="url(#plateGrad)" stroke="#1e293b" stroke-width="1" />
+  <circle cx="56" cy="30" r="1.5" fill="#f8fafc" />
+
+  <!-- 3. Cranium / Upper Head Dome (Chibi / Cute T-800 proportions) -->
+  <path d="M 12 28 C 12 14, 20 8, 32 8 C 44 8, 52 14, 52 28 C 52 35, 48 39, 46 41 C 42 43, 22 43, 18 41 C 16 39, 12 35, 12 28 Z" 
+        fill="url(#chromeGrad)" stroke="#1e293b" stroke-width="1.2" />
+
+  <!-- Symmetrical Forehead Cyber Plate & Seams -->
+  <path d="M 20 18 Q 32 15 44 18" fill="none" stroke="#475569" stroke-width="1.2" stroke-linecap="round" />
+  <line x1="32" y1="9" x2="32" y2="21" stroke="#334155" stroke-width="1.4" stroke-linecap="round" />
+  <circle cx="27" cy="14" r="1" fill="#cbd5e1" />
+  <circle cx="37" cy="14" r="1" fill="#cbd5e1" />
+
+  <!-- 4. Evil Angled Brow Ridge (\  /) -->
+  <path d="M 13 24 L 31 27 L 31 29 L 14 26 Z" fill="#334155" />
+  <path d="M 51 24 L 33 27 L 33 29 L 50 26 Z" fill="#334155" />
+
+  <!-- 5. Eye Sockets (Deep Dark Recesses) -->
+  <!-- Left Socket -->
+  <rect x="14" y="24.5" width="14" height="11.5" rx="3.5" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <!-- Right Socket -->
+  <rect x="36" y="24.5" width="14" height="11.5" rx="3.5" fill="#020617" stroke="#1e293b" stroke-width="1" />
+
+  <!-- 6. Glowing Evil Red Robotic Optics (Symmetrical T-800 Eyes) -->
+  <!-- Left Eye -->
+  <g filter="url(#evilRedGlow)">
+    <circle cx="21" cy="30" r="4.5" fill="url(#eyeGlowLeft)" />
+    <circle cx="21" cy="30" r="1.8" fill="#ffffff" />
+  </g>
+
+  <!-- Right Eye -->
+  <g filter="url(#evilRedGlow)">
+    <circle cx="43" cy="30" r="4.5" fill="url(#eyeGlowRight)" />
+    <circle cx="43" cy="30" r="1.8" fill="#ffffff" />
+  </g>
+
+  <!-- 7. Symmetrical Cyber Nose Cavity -->
+  <polygon points="30,37 34,37 32,41" fill="#020617" />
+
+  <!-- 8. Jaw & Iconic Terminator Metal Teeth Grille -->
+  <!-- Jaw Plate -->
+  <rect x="17" y="42.5" width="30" height="14.5" rx="4" fill="url(#jawGrad)" stroke="#1e293b" stroke-width="1" />
+  
+  <!-- Mouth Cavity -->
+  <rect x="19" y="44" width="26" height="10" rx="2" fill="#020617" />
+
+  <!-- Chrome Teeth (Symmetrical 4 Upper / 4 Lower) -->
+  <!-- Upper Teeth -->
+  <rect x="20.5" y="45" width="4.5" height="3.5" rx="0.8" fill="#f1f5f9" />
+  <rect x="26.5" y="45" width="4.5" height="3.5" rx="0.8" fill="#f1f5f9" />
+  <rect x="33" y="45" width="4.5" height="3.5" rx="0.8" fill="#f1f5f9" />
+  <rect x="39" y="45" width="4.5" height="3.5" rx="0.8" fill="#f1f5f9" />
+
+  <!-- Lower Teeth -->
+  <rect x="20.5" y="49.5" width="4.5" height="3.5" rx="0.8" fill="#e2e8f0" />
+  <rect x="26.5" y="49.5" width="4.5" height="3.5" rx="0.8" fill="#e2e8f0" />
+  <rect x="33" y="49.5" width="4.5" height="3.5" rx="0.8" fill="#e2e8f0" />
+  <rect x="39" y="49.5" width="4.5" height="3.5" rx="0.8" fill="#e2e8f0" />
+
+  <!-- Chin Piston / Base Support -->
+  <rect x="26" y="57" width="12" height="2.5" rx="1.2" fill="#475569" />
+</svg>
