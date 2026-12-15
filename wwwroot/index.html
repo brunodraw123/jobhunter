@@ -159,12 +159,25 @@
             const [batchSelectedIds, setBatchSelectedIds] = useState([]);
             const [batchLoading, setBatchLoading] = useState(false);
 
-            // Super Filtros Booleanos
+            // Super Filtros Booleanos (Nacional / Brasil — filtro Remoto nativo f_WT=2 aplicado automaticamente na URL)
             const SUPER_PRESETS = {
-                super1: '("Full Stack" OR "FullStack" OR "Full-Stack" OR "Desenvolvedor Full Stack") AND (React OR Angular) AND (.NET OR "C#" OR "ASP.NET" OR "ASP.NET Core" OR "Dotnet" OR ".NET Core") AND (Remoto OR Remote OR "Home Office" OR Campinas) NOT (Júnior OR Junior OR Estágio OR Estagiário OR Trainee OR Aprendiz OR Intern OR Python OR Java OR PHP OR Ruby OR "React Native" OR "Vue.js" OR Hired OR Consultoria)',
-                super2: '("Full Stack" OR "FullStack" OR "Full-Stack" OR "Desenvolvedor Full Stack" OR "Desenvolvedor(a) Full Stack") AND (React OR Angular OR .NET OR "C#" OR "ASP.NET" OR "ASP.NET Core") AND (Remoto OR Remote OR Home Office OR Campinas) NOT (Júnior OR Junior OR Estágio OR Estagiário OR Trainee OR Aprendiz OR Intern)',
-                super3: '(".NET" OR "C#" OR "ASP.NET" OR "Dotnet" OR "C# Developer" OR "Desenvolvedor .NET") AND (Backend OR "Back-End" OR API OR Microservices) AND (Remoto OR Remote OR Campinas) NOT (Júnior OR Estágio OR Python OR Java OR PHP)',
-                super4: '("React" OR "React.js" OR "React Developer" OR "Desenvolvedor React") AND (Frontend OR "Front-End" OR Web OR TypeScript) AND (Remoto OR Remote OR Campinas) NOT (Júnior OR Estágio OR "React Native" OR Angular OR Vue)'
+                super1: '("Full Stack" OR "FullStack" OR "Full-Stack" OR "Desenvolvedor Full Stack") AND (React OR Angular) AND (".NET" OR "C#" OR "ASP.NET" OR "ASP.NET Core" OR Dotnet) NOT (Estágio OR Estagiário OR Trainee OR Aprendiz OR Intern OR Python OR Java OR PHP OR Ruby OR "React Native")',
+                super2: '("Full Stack" OR "FullStack" OR "Full-Stack" OR "Desenvolvedor Full Stack") AND (".NET" OR "C#" OR "ASP.NET" OR React OR Angular) NOT (Estágio OR Estagiário OR Trainee OR Aprendiz OR Intern)',
+                super3: '(".NET" OR "C#" OR "ASP.NET" OR "ASP.NET Core" OR Dotnet OR "Desenvolvedor .NET") AND (Backend OR "Back-End" OR API OR Microservices) NOT (Estágio OR Trainee OR Python OR Java OR PHP)',
+                super4: '("React" OR "React.js" OR "React Developer" OR "Desenvolvedor React") AND (Frontend OR "Front-End" OR TypeScript) NOT (Estágio OR Trainee OR "React Native" OR Angular OR Vue)'
+            };
+
+            // Super Filtros Booleanos (Internacional / Global — em inglês, sem termos em PT-BR e sempre com f_WT=2 Remoto)
+            const SUPER_PRESETS_INT = {
+                super1: '("Full Stack" OR "FullStack" OR "Full-Stack") AND (React OR Angular) AND (".NET" OR "C#" OR "ASP.NET" OR Dotnet) NOT (Intern OR Internship OR Trainee OR Python OR Java OR PHP OR Ruby OR "React Native")',
+                super2: '("Full Stack" OR "FullStack" OR "Full-Stack" OR "Software Engineer") AND (".NET" OR "C#" OR "ASP.NET" OR Dotnet) NOT (Intern OR Internship OR Trainee)',
+                super3: '(".NET" OR "C#" OR "ASP.NET" OR Dotnet) AND (Backend OR "Back-End" OR API OR Microservices) NOT (Intern OR Trainee OR Python OR Java OR PHP)',
+                super4: '("React" OR "React.js" OR "React Developer") AND (Frontend OR "Front-End" OR TypeScript) NOT (Intern OR Trainee OR "React Native" OR Angular OR Vue)'
+            };
+
+            const getSuperPreset = (presetKey, sc) => {
+                if (sc === 'International' && SUPER_PRESETS_INT[presetKey]) return SUPER_PRESETS_INT[presetKey];
+                return SUPER_PRESETS[presetKey] || '';
             };
 
             const [superQueryMode, setSuperQueryMode] = useState("super1");
@@ -187,7 +200,7 @@
             const handleSuperPresetChange = (presetKey) => {
                 setSuperQueryMode(presetKey);
                 if (presetKey !== 'none' && presetKey !== 'custom' && SUPER_PRESETS[presetKey]) {
-                    setCustomQueryText(SUPER_PRESETS[presetKey]);
+                    setCustomQueryText(getSuperPreset(presetKey, scope));
                 }
             };
 
@@ -667,7 +680,7 @@
                                 mode: executionMode,
                                 scope: sc,
                                 datePosted,
-                                customQuery: SUPER_PRESETS[key],
+                                customQuery: getSuperPreset(key, sc),
                                 customSearchUrl: null,
                                 pageNumber: pageVal,
                                 label: `LinkedIn | ${scLabel} | ${title} (Pág. ${pageVal})`
@@ -2032,7 +2045,13 @@
                                             </label>
                                             <select
                                                 value={scope}
-                                                onChange={(e) => setScope(e.target.value)}
+                                                onChange={(e) => {
+                                                    const newScope = e.target.value;
+                                                    setScope(newScope);
+                                                    if (superQueryMode !== 'none' && superQueryMode !== 'custom' && SUPER_PRESETS[superQueryMode]) {
+                                                        setCustomQueryText(getSuperPreset(superQueryMode, newScope));
+                                                    }
+                                                }}
                                                 disabled={isRunning}
                                                 className={`w-full border text-xs rounded-lg px-2.5 py-1.5 focus:outline-none ${t.inputBg}`}
                                             >
@@ -2202,7 +2221,7 @@
                                                             {superQueryMode !== 'custom' && (
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => setCustomQueryText(SUPER_PRESETS[superQueryMode])}
+                                                                    onClick={() => setCustomQueryText(getSuperPreset(superQueryMode, scope))}
                                                                     className="text-[9.5px] text-slate-400 hover:text-slate-200 underline cursor-pointer"
                                                                     title="Restaurar a query original deste preset"
                                                                 >

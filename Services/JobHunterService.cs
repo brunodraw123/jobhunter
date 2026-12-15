@@ -1448,18 +1448,27 @@ public class JobHunterService
 
 
         return false;
-
-
-
     }
 
+    public static bool HasReactOrFrontend(string title, string desc)
+    {
+        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(desc))
+            return false;
 
+        string fullContext = $"{title} {desc}".ToLowerInvariant();
+        if (Regex.IsMatch(title, @"\breact\s*native\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(title, @"\breact(\.js|js)?\b(?!\s*native)", RegexOptions.IgnoreCase))
+            return false;
 
+        return Regex.IsMatch(fullContext, @"(\breact(\.js|js)?\b|\bfront[\s-]*end\b|\btypescript\b|\bnext\.?js\b)", RegexOptions.IgnoreCase);
+    }
 
+    private static bool IsPcdExclusive(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        return Regex.IsMatch(title, @"(exclusiv[ao].*(pcd|defici[êe]ncia)|vaga\s+afirmativa.*(pcd|defici[êe]ncia)|\bpcd\b.*exclusiv|\bpara\s+pessoas\s+com\s+defici[êe]ncia)", RegexOptions.IgnoreCase);
+    }
 
-
-
-    private static bool IsSeniorOrIntern(string title)
+    private static bool IsSeniorOrIntern(string title, bool allowSenior = false)
 
 
 
@@ -1579,7 +1588,7 @@ public class JobHunterService
 
 
 
-            return true; // Sênior puro -> descarta
+            return !allowSenior; // Sênior puro -> descarta (exceto se permitido explicitamente por Link Salvo)
 
 
 
@@ -5330,21 +5339,16 @@ public class JobHunterService
 
 
         if (!candidateJobs.Any())
-
-
-
         {
-
-
-
-            AddLog("[INFO] Carregando lote verificado de vagas abertas...");
-
-
-
-            candidateJobs = GetVerifiedRealJobs(options.Platform);
-
-
-
+            if (options.Mode == "Simulation")
+            {
+                AddLog("[INFO] Modo Simulação: carregando lote verificado de vagas abertas...");
+                candidateJobs = GetVerifiedRealJobs(options.Platform);
+            }
+            else
+            {
+                AddLog("⚠️ [BUSCA SEM RESULTADOS] Nenhuma vaga Easy Apply elegível foi encontrada nesta consulta ao vivo.");
+            }
         }
 
 
@@ -5421,134 +5425,56 @@ public class JobHunterService
 
 
 
+        bool isReactFrontendSearch = options.TargetStack == "React"
+            && !string.IsNullOrWhiteSpace(options.CustomQuery)
+            && !HasDotNetOrCSharp(options.CustomQuery, "");
+        bool allowSeniorFromSavedLink = !string.IsNullOrWhiteSpace(options.CustomSearchUrl)
+            && options.CustomSearchUrl.Contains("senior", StringComparison.OrdinalIgnoreCase);
+        bool candidateHasDisability = _candidateProfile.RespostasPadrao.PossuiDeficiencia.StartsWith("S", StringComparison.OrdinalIgnoreCase);
+
         var filteredJobs = new List<ScrapedJob>();
 
-
-
         foreach (var job in candidateJobs)
-
-
-
         {
-
-
-
-            if (IsSeniorOrIntern(job.Title))
-
-
-
+            if (!candidateHasDisability && IsPcdExclusive(job.Title))
             {
-
-
-
-                AddLog($"🚫 [FILTRO SENIORIDADE] Descartando: '{job.Title}' ({job.Company}) -> Nível Sênior/Lead/Estágio ignorado. Foco: Pleno/Júnior.");
-
-
-
-                await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Senioridade Incompatível: Título classificado como Sênior ou Estágio ('{job.Title}')");
-
-
-
+                AddLog($"🚫 [FILTRO ELEGIBILIDADE] Descartando: '{job.Title}' ({job.Company}) -> Vaga exclusiva PcD.");
+                await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Elegibilidade: Vaga exclusiva para PcD ('{job.Title}')");
                 continue;
-
-
-
             }
 
-
-
-
-
-
+            if (IsSeniorOrIntern(job.Title, allowSeniorFromSavedLink))
+            {
+                AddLog($"🚫 [FILTRO SENIORIDADE] Descartando: '{job.Title}' ({job.Company}) -> Nível Sênior/Lead/Estágio ignorado. Foco: Pleno/Júnior.");
+                await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Senioridade Incompatível: Título classificado como Sênior ou Estágio ('{job.Title}')");
+                continue;
+            }
 
             // Descarta imediatamente se o título contém stack explicitamente incompatível (Java, Python, PHP, etc.)
-
-
-
-            if (HasIncompatibleTechInTitle(job.Title) && !HasDotNetOrCSharp(job.Title, ""))
-
-
-
+            bool hasAllowedStackInTitle = HasDotNetOrCSharp(job.Title, "") || (isReactFrontendSearch && HasReactOrFrontend(job.Title, ""));
+            if (HasIncompatibleTechInTitle(job.Title) && !hasAllowedStackInTitle)
             {
-
-
-
                 AddLog($"🚫 [FILTRO STACK] Descartando: '{job.Title}' ({job.Company}) -> Título com stack incompatível (Java/Python/PHP/etc).");
-
-
-
                 await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Stack Incompatível no Título: '{job.Title}'");
-
-
-
                 continue;
-
-
-
             }
 
-
-
-
-
-
-
-            // Regra Fundamental Obrigatória: Contexto da vaga DEVE mencionar .NET / C# ou ser título genérico elegível para validação ao vivo
-
-
-
+            // Regra Fundamental Obrigatória: Contexto da vaga DEVE mencionar .NET / C# (ou React/Front-End quando Super Filtro 4 estiver ativo) ou ser título genérico elegível para validação ao vivo
             bool hasDotNetExplicit = HasDotNetOrCSharp(job.Title, job.Desc);
-
-
-
+            bool hasReactExplicit = isReactFrontendSearch && HasReactOrFrontend(job.Title, job.Desc);
             bool isGenericDev = IsGenericDevTitle(job.Title);
 
-
-
-
-
-
-
-            if (!hasDotNetExplicit && !isGenericDev)
-
-
-
+            if (!hasDotNetExplicit && !hasReactExplicit && !isGenericDev)
             {
-
-
-
-                AddLog($"🛡️ [FILTRO OBRIGATÓRIO .NET] Descartando: '{job.Title}' ({job.Company}) -> Sem menção a .NET / C# no cartão inicial.");
-
-
-
-                await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", "Filtro Obrigatório: Vaga sem menção a .NET, C#, dotnet ou CSharp");
-
-
-
+                string expectedStackMsg = isReactFrontendSearch ? "React / Front-End ou .NET / C#" : ".NET / C#";
+                AddLog($"🛡️ [FILTRO OBRIGATÓRIO STACK] Descartando: '{job.Title}' ({job.Company}) -> Sem menção a {expectedStackMsg} no cartão inicial.");
+                await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Filtro Obrigatório: Vaga sem menção a {expectedStackMsg}");
                 continue;
-
-
-
             }
 
-
-
-
-
-
-
-            if (!hasDotNetExplicit && isGenericDev)
-
-
-
+            if (!hasDotNetExplicit && !hasReactExplicit && isGenericDev)
             {
-
-
-
                 AddLog($"🔍 [TRIAGEM GENÉRICA] '{job.Title}' ({job.Company}) -> Título fullstack/aberto; descrição completa será inspecionada ao vivo no LinkedIn.");
-
-
-
             }
 
 
@@ -5801,43 +5727,19 @@ public class JobHunterService
 
 
 
-        // Combinar todas as vagas inéditas (vagas raspadas ao vivo + lote verificado complementar)
-
-
-
+        // Combinar vagas inéditas (fallback fixo apenas no modo Simulação para não poluir buscas reais)
         var allCandidatePool = new List<ScrapedJob>(filteredJobs);
-
-
-
-        var fallbackJobs = GetVerifiedRealJobs(options.Platform)
-
-
-
-            .Where(j => !IsSeniorOrIntern(j.Title) && HasDotNetOrCSharp(j.Title, j.Desc) && !IsAlreadyProcessed(j) && !allCandidatePool.Any(c => c.Id == j.Id || c.Url == j.Url))
-
-
-
-            .Where(j => {
-
-
-
-                if (options.Scope == "National") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language != "EN";
-
-
-
-                if (options.Scope == "International") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language == "EN";
-
-
-
-                return true;
-
-
-
-            });
-
-
-
-        allCandidatePool.AddRange(fallbackJobs);
+        if (options.Mode == "Simulation")
+        {
+            var fallbackJobs = GetVerifiedRealJobs(options.Platform)
+                .Where(j => !IsSeniorOrIntern(j.Title) && HasDotNetOrCSharp(j.Title, j.Desc) && !IsAlreadyProcessed(j) && !allCandidatePool.Any(c => c.Id == j.Id || c.Url == j.Url))
+                .Where(j => {
+                    if (options.Scope == "National") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language != "EN";
+                    if (options.Scope == "International") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language == "EN";
+                    return true;
+                });
+            allCandidatePool.AddRange(fallbackJobs);
+        }
 
 
 
@@ -6097,7 +5999,7 @@ public class JobHunterService
 
 
 
-                    var applyResult = await ProcessEasyApplyModalAsync(page, job, cvDir, cvFileName, detectedStack, _candidateProfile, ct);
+                    var applyResult = await ProcessEasyApplyModalAsync(page, job, cvDir, cvFileName, detectedStack, _candidateProfile, ct, isReactFrontendSearch);
 
 
 
@@ -9277,7 +9179,8 @@ public class JobHunterService
 
 
 
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowReactOnly = false)
 
 
 
@@ -9889,26 +9792,13 @@ public class JobHunterService
 
 
 
-        if (!HasDotNetOrCSharp(job.Title, liveDescription))
-
-
-
+        bool matchesLiveStack = HasDotNetOrCSharp(job.Title, liveDescription) || (allowReactOnly && HasReactOrFrontend(job.Title, liveDescription));
+        if (!matchesLiveStack)
         {
-
-
-
-            AddLog($"🛡️ [FILTRO OBRIGATÓRIO .NET] Descartando vaga ao vivo: '{job.Title}' ({job.Company}) -> Nenhuma menção a .NET / C# na descrição completa.");
-
-
-
-            await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", "Filtro Obrigatório: Descrição completa sem menção a .NET / C#");
-
-
-
+            string reqStack = allowReactOnly ? ".NET / C# ou React / Front-End" : ".NET / C#";
+            AddLog($"🛡️ [FILTRO OBRIGATÓRIO STACK] Descartando vaga ao vivo: '{job.Title}' ({job.Company}) -> Nenhuma menção a {reqStack} na descrição completa.");
+            await RecordAuditAsync(job.Title, job.Company, job.Location, job.Url, "Descartada", $"Filtro Obrigatório: Descrição completa sem menção a {reqStack}");
             return new EasyApplyResult(false, cvFileName, cvFullPath, detectedStack, detectedLanguage, liveAnalysis.EnScore, liveAnalysis.PtScore, WasDiscardedStack: true);
-
-
-
         }
 
 
@@ -19046,9 +18936,7 @@ public class JobHunterService
 
         string locationParam = options.Scope == "International" ? "Worldwide" : "Brasil";
 
-
-
-        string wtParam = (isSuperQuery && searchKeyword.Contains("Campinas", StringComparison.OrdinalIgnoreCase)) ? "" : "&f_WT=2";
+        string wtParam = (options.Scope != "International" && isSuperQuery && searchKeyword.Contains("Campinas", StringComparison.OrdinalIgnoreCase)) ? "" : "&f_WT=2";
 
 
 
@@ -19324,11 +19212,9 @@ public class JobHunterService
 
 
 
-        // 1. Aguardar explicitamente que os cartões de vagas apareçam no DOM
-
-
-
-        string cardSelector = "div.job-card-container, div[data-job-id], li[data-occludable-job-id], li.jobs-search-results__list-item, div.job-card-list__entity-lockup, div.scaffold-layout__list-container li, ul.jobs-search__results-list li, ul.jobs-search-results__list li, a[href*='/jobs/view/']";
+        // 1. Aguardar explicitamente que os cartões de vagas apareçam no DOM (suporta novo layout SDUI /jobs/search-results e layout clássico)
+        string sduiCardSelector = "div[role='button'][componentkey^='job-card-component-ref-']";
+        string cardSelector = $"{sduiCardSelector}, div.job-card-container, div[data-job-id], li[data-occludable-job-id], li.jobs-search-results__list-item, div.job-card-list__entity-lockup, div.scaffold-layout__list-container li, ul.jobs-search__results-list li, ul.jobs-search-results__list li, a[href*='/jobs/view/']";
 
 
 
@@ -19364,87 +19250,35 @@ public class JobHunterService
 
 
 
+        string activeCardSelector = (await page.Locator(sduiCardSelector).CountAsync() > 0) ? sduiCardSelector : cardSelector;
+
         // 2. Rolagem progressiva inteligente usando ScrollIntoView no último card visível (destrava o occlusion rendering do LinkedIn)
-
-
-
         AddLog("[LINKEDIN LIVE] Rolando lista de resultados para renderizar todos os 25 cards da página (Scroll progressivo)...");
 
-
-
         for (int scrollRound = 0; scrollRound < 6; scrollRound++)
-
-
-
         {
-
-
-
             ct.ThrowIfCancellationRequested();
-
-
-
-            var currentCards = page.Locator(cardSelector);
-
-
-
-            int count = await currentCards.CountAsync();
-
-
-
-            if (count > 0)
-
-
-
+            if (activeCardSelector != sduiCardSelector && await page.Locator(sduiCardSelector).CountAsync() > 0)
             {
-
-
-
-                try
-
-
-
-                {
-
-
-
-                    await currentCards.Nth(count - 1).ScrollIntoViewIfNeededAsync(new() { Timeout = 3000 });
-
-
-
-                }
-
-
-
-                catch { }
-
-
-
+                activeCardSelector = sduiCardSelector;
             }
-
-
-
+            var currentCards = page.Locator(activeCardSelector);
+            int count = await currentCards.CountAsync();
+            if (count > 0)
+            {
+                try
+                {
+                    await currentCards.Nth(count - 1).ScrollIntoViewIfNeededAsync(new() { Timeout = 3000 });
+                }
+                catch { }
+            }
             await Task.Delay(700, ct);
-
-
-
         }
-
-
 
         await Task.Delay(1500, ct);
 
-
-
-
-
-
-
-        // Suportar tanto seletores de tela logada quanto pública
-
-
-
-        var cards = await page.Locator(cardSelector).AllAsync();
+        // Suportar tanto seletores do layout novo SDUI quanto do layout clássico
+        var cards = await page.Locator(activeCardSelector).AllAsync();
 
 
 
@@ -19673,161 +19507,81 @@ public class JobHunterService
 
 
         var rawCardsJson = await page.EvaluateAsync<System.Text.Json.JsonElement>(@"() => {
-
-
-
-            let items = Array.from(document.querySelectorAll('div.job-card-container, div[data-job-id], li[data-occludable-job-id], li.jobs-search-results__list-item, div.job-card-list__entity-lockup, div.scaffold-layout__list-container li, ul.jobs-search__results-list li, ul.jobs-search-results__list li'));
-
-
-
-            if (items.length === 0) {
-
-
-
-                items = Array.from(document.querySelectorAll('a[href*=""/jobs/view/""]')).map(a => a.closest('li') || a.closest('div') || a);
-
-
-
-            }
-
-
-
             const seen = new Set();
-
-
-
             const list = [];
 
-
-
-
-
-
-
-            for (const item of items) {
-
-
-
-                const link = item.querySelector('a.job-card-container__link, a[href*=""/jobs/view/""], a.job-card-list__title, a');
-
-
-
-                if (!link) continue;
-
-
-
-                let href = link.getAttribute('href') || '';
-
-
-
-                if (!href.includes('/jobs/view/')) continue;
-
-
-
-                if (href.startsWith('/')) href = 'https://www.linkedin.com' + href;
-
-
-
-                const cleanUrl = href.split('?')[0];
-
-
-
-                if (seen.has(cleanUrl)) continue;
-
-
-
-                seen.add(cleanUrl);
-
-
-
-
-
-
-
-                const titleEl = item.querySelector('a.job-card-list__title, .job-card-container__link strong, [data-test-app-aware-link], strong, h3, h4');
-
-
-
-                let title = titleEl ? titleEl.innerText.trim() : (link.innerText || '').split('\n')[0].trim();
-
-
-
-                if (title.includes('\n')) title = title.split('\n')[0].trim();
-
-
-
-
-
-
-
-                const companyEl = item.querySelector('.job-card-container__primary-description, .artdeco-entity-lockup__subtitle, [class*=""company""]');
-
-
-
-                const company = companyEl ? companyEl.innerText.trim() : 'Empresa Confidencial';
-
-
-
-
-
-
-
-                const locationEl = item.querySelector('.job-card-container__metadata-item, [class*=""location""]');
-
-
-
-                const location = locationEl ? locationEl.innerText.trim() : 'Brasil (Remoto)';
-
-
-
-
-
-
-
-                const text = (item.innerText || '');
-
-
-
-                const isEasyApply = text.includes('Candidatura simplificada') || text.includes('Easy Apply') || !!item.querySelector('[aria-label*=""Candidatura simplificada""], [aria-label*=""Easy Apply""]');
-
-
-
-
-
-
-
-                const idMatch = cleanUrl.match(/(\d{8,})/);
-
-
-
-                const id = idMatch ? idMatch[1] : (item.getAttribute('data-job-id') || item.getAttribute('data-occludable-job-id') || '');
-
-
-
-
-
-
-
-                if (title && cleanUrl) {
-
-
-
-                    list.push({ id, title, company, location, url: cleanUrl, text, isEasyApply });
-
-
-
+            // 1. Novo layout SDUI do LinkedIn (/jobs/search-results/)
+            const sduiCards = Array.from(document.querySelectorAll('div[role=""button""][componentkey^=""job-card-component-ref-""]'));
+            if (sduiCards.length > 0) {
+                for (const item of sduiCards) {
+                    const ck = item.getAttribute('componentkey') || '';
+                    const idMatch = ck.match(/job-card-component-ref-(\d+)/);
+                    const id = idMatch ? idMatch[1] : '';
+                    if (!id) continue;
+                    const cleanUrl = 'https://www.linkedin.com/jobs/view/' + id + '/';
+                    if (seen.has(cleanUrl)) continue;
+                    seen.add(cleanUrl);
+
+                    const ps = Array.from(item.querySelectorAll('p')).map(p => (p.innerText || '').trim()).filter(Boolean);
+                    let rawTitle = ps.length > 0 ? ps[0] : ((item.innerText || '').split('\n')[0] || '');
+                    const titleLines = rawTitle.split('\n').map(s => s.trim()).filter(Boolean);
+                    let title = titleLines.length > 0 ? titleLines[titleLines.length - 1] : rawTitle.trim();
+                    title = title
+                        .replace(/^Selecionada,\s*/i, '')
+                        .replace(/^Selected,\s*/i, '')
+                        .replace(/\s*\(vaga verificada\)\s*$/i, '')
+                        .replace(/\s*\(verified job\)\s*$/i, '')
+                        .trim();
+
+                    const company = ps.length > 1 ? ps[1].split('\n')[0].trim() : 'Empresa Confidencial';
+                    const location = ps.length > 2 ? ps[2].split('\n')[0].trim() : 'Brasil (Remoto)';
+                    const text = (item.innerText || '');
+                    const isEasyApply = text.includes('Candidatura simplificada') || text.includes('Easy Apply') || !!item.querySelector('[aria-label*=""Candidatura simplificada""], [aria-label*=""Easy Apply""]');
+
+                    if (title && cleanUrl) {
+                        list.push({ id, title, company, location, url: cleanUrl, text, isEasyApply });
+                    }
                 }
-
-
-
+                return list;
             }
 
+            // 2. Fallback: Layout clássico do LinkedIn (/jobs/search/)
+            let items = Array.from(document.querySelectorAll('div.job-card-container, div[data-job-id], li[data-occludable-job-id], li.jobs-search-results__list-item, div.job-card-list__entity-lockup, div.scaffold-layout__list-container li, ul.jobs-search__results-list li, ul.jobs-search-results__list li'));
+            if (items.length === 0) {
+                items = Array.from(document.querySelectorAll('a[href*=""/jobs/view/""]')).map(a => a.closest('li') || a.closest('div') || a);
+            }
 
+            for (const item of items) {
+                const link = item.querySelector('a.job-card-container__link, a[href*=""/jobs/view/""], a.job-card-list__title, a');
+                if (!link) continue;
+                let href = link.getAttribute('href') || '';
+                if (!href.includes('/jobs/view/')) continue;
+                if (href.startsWith('/')) href = 'https://www.linkedin.com' + href;
+                const cleanUrl = href.split('?')[0];
+                if (seen.has(cleanUrl)) continue;
+                seen.add(cleanUrl);
 
+                const titleEl = item.querySelector('a.job-card-list__title, .job-card-container__link strong, [data-test-app-aware-link], strong, h3, h4');
+                let title = titleEl ? titleEl.innerText.trim() : (link.innerText || '').split('\n')[0].trim();
+                if (title.includes('\n')) title = title.split('\n')[0].trim();
+
+                const companyEl = item.querySelector('.job-card-container__primary-description, .artdeco-entity-lockup__subtitle, [class*=""company""]');
+                const company = companyEl ? companyEl.innerText.trim() : 'Empresa Confidencial';
+
+                const locationEl = item.querySelector('.job-card-container__metadata-item, [class*=""location""]');
+                const location = locationEl ? locationEl.innerText.trim() : 'Brasil (Remoto)';
+
+                const text = (item.innerText || '');
+                const isEasyApply = text.includes('Candidatura simplificada') || text.includes('Easy Apply') || !!item.querySelector('[aria-label*=""Candidatura simplificada""], [aria-label*=""Easy Apply""]');
+
+                const idMatch = cleanUrl.match(/(\d{8,})/);
+                const id = idMatch ? idMatch[1] : (item.getAttribute('data-job-id') || item.getAttribute('data-occludable-job-id') || '');
+
+                if (title && cleanUrl) {
+                    list.push({ id, title, company, location, url: cleanUrl, text, isEasyApply });
+                }
+            }
             return list;
-
-
-
         }");
 
 
