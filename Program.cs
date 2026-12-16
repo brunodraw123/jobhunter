@@ -118,6 +118,18 @@ builder.Services.AddHttpClient<DeepSeekService>();
 // Registrar servico de automacao como Singleton
 builder.Services.AddSingleton<JobHunterService>();
 
+// Habilitar OpenAPI / Swagger
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+    {
+        Title = "JobHunter AI API",
+        Version = "v1",
+        Description = "API de automação de busca, triagem híbrida (regras + LLM) e auditoria de vagas com .NET 8, Playwright e SQL Server."
+    });
+});
+
 // Habilitar CORS
 builder.Services.AddCors(options =>
 {
@@ -130,6 +142,13 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 app.UseCors();
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "JobHunter AI API v1");
+    c.RoutePrefix = "swagger";
+    c.DocumentTitle = "JobHunter AI — Swagger / OpenAPI";
+});
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -451,6 +470,93 @@ app.MapPost("/api/logs/clear", () =>
     return Results.Ok(new { message = "Arquivo de log físico limpo com sucesso!" });
 });
 
+// 16. Portal de Documentação Viva (leitura direta dos arquivos Markdown do repositório)
+app.MapGet("/docs", () =>
+{
+    string htmlPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "docs", "index.html");
+    return File.Exists(htmlPath)
+        ? Results.File(htmlPath, "text/html; charset=utf-8")
+        : Results.NotFound("Portal de documentação não encontrado.");
+}).ExcludeFromDescription();
+
+app.MapGet("/api/docs/manifest", () =>
+{
+    string rootDir = Directory.GetCurrentDirectory();
+    object[] catalog = new object[]
+    {
+        // Visão do Usuário / Negócio
+        new { id = "user-guia-rapido", audience = "user", group = "Primeiros Passos", title = "Guia Rápido de Uso", description = "Como configurar perfil, currículos, login e rodar sua primeira busca segura.", path = "docs/user/guia-rapido.md", icon = "fa-rocket" },
+        new { id = "user-filtros-modos", audience = "user", group = "Operação & Negócio", title = "Filtros, Modos e Regras", description = "CaptureOnly vs RealApply, Super Filtros, Links Salvos, triagem e auditoria.", path = "docs/user/filtros-e-modos.md", icon = "fa-sliders-h" },
+        new { id = "user-solucao-problemas", audience = "user", group = "Suporte", title = "Solução de Problemas (FAQ)", description = "Código 2FA do Indeed, sessão expirada, mudança de layout do LinkedIn e saldo IA.", path = "docs/user/solucao-problemas.md", icon = "fa-life-ring" },
+
+        // Visão do Desenvolvedor / Técnico
+        new { id = "dev-visao-geral", audience = "dev", group = "Visão Geral", title = "README do Projeto", description = "Apresentação técnica, stack, recursos principais e visão geral do repositório.", path = "README.md", icon = "fa-home" },
+        new { id = "dev-setup", audience = "dev", group = "Ambiente", title = "Setup Local e Segurança", description = "Pré-requisitos (.NET 8, SQL Server, Playwright), segredos e perfil de exemplo.", path = "docs/dev/setup-local.md", icon = "fa-terminal" },
+        new { id = "dev-arquitetura", audience = "dev", group = "Arquitetura", title = "Arquitetura, Fluxos e Banco", description = "Diagramas Mermaid, pipeline de scraping/triagem, modelos e schema SQL Server.", path = "docs/dev/arquitetura.md", icon = "fa-project-diagram" },
+        new { id = "dev-roadmap", audience = "dev", group = "Evolução", title = "Roadmap: SOLID, Clean Code & IA", description = "Registro de dívida técnica e plano estruturado de refatoração e evolução futura.", path = "docs/dev/roadmap-evolucao.md", icon = "fa-road" },
+        new { id = "dev-adr-001", audience = "dev", group = "Decisões (ADRs)", title = "ADR 001 — Playwright e Sessões", description = "Por que automação via Playwright com StorageState e suporte ao layout SDUI.", path = "docs/dev/adr/001-automacao-playwright-sessao.md", icon = "fa-balance-scale" },
+        new { id = "dev-adr-002", audience = "dev", group = "Decisões (ADRs)", title = "ADR 002 — Triagem Híbrida (Regras + LLM)", description = "Por que combinar regras determinísticas em C# com IA apenas onde agrega valor.", path = "docs/dev/adr/002-triagem-hibrida-regras-e-llm.md", icon = "fa-brain" }
+    };
+
+    var enriched = catalog.Select((dynamic item) =>
+    {
+        string full = Path.Combine(rootDir, ((string)item.path).Replace('/', Path.DirectorySeparatorChar));
+        bool exists = File.Exists(full);
+        DateTime? updatedAt = exists ? File.GetLastWriteTimeUtc(full) : null;
+        return new
+        {
+            item.id,
+            item.audience,
+            item.group,
+            item.title,
+            item.description,
+            item.path,
+            item.icon,
+            exists,
+            updatedAt
+        };
+    });
+
+    return Results.Ok(new
+    {
+        appName = "JobHunter AI",
+        swaggerUrl = "/swagger",
+        docs = enriched
+    });
+}).WithTags("Documentação");
+
+app.MapGet("/api/docs/content", async (string path) =>
+{
+    if (string.IsNullOrWhiteSpace(path))
+        return Results.BadRequest(new { message = "Parâmetro 'path' é obrigatório." });
+
+    string normalized = path.Replace('\\', '/').Trim().TrimStart('/');
+    if (normalized.Contains("..") || !normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        return Results.BadRequest(new { message = "Caminho de documentação inválido." });
+
+    bool isAllowed = normalized.Equals("README.md", StringComparison.OrdinalIgnoreCase)
+        || normalized.StartsWith("docs/", StringComparison.OrdinalIgnoreCase);
+
+    if (!isAllowed)
+        return Results.Forbid();
+
+    string rootDir = Path.GetFullPath(Directory.GetCurrentDirectory());
+    string fullPath = Path.GetFullPath(Path.Combine(rootDir, normalized.Replace('/', Path.DirectorySeparatorChar)));
+
+    if (!fullPath.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
+        return Results.NotFound(new { message = $"Documento '{normalized}' não encontrado." });
+
+    string content = await File.ReadAllTextAsync(fullPath, System.Text.Encoding.UTF8);
+    var fi = new FileInfo(fullPath);
+
+    return Results.Ok(new
+    {
+        path = normalized,
+        content,
+        updatedAt = fi.LastWriteTimeUtc
+    });
+}).WithTags("Documentação");
+
 
 // Inicializar tabelas se necessário
 using (var scope = app.Services.CreateScope())
@@ -593,6 +699,8 @@ using (var scope = app.Services.CreateScope())
 Console.WriteLine("==================================================");
 Console.WriteLine("🚀 JobHunterApp rodando com suporte a STOP & Limites!");
 Console.WriteLine("🌐 Painel React disponível em: http://localhost:5000");
+Console.WriteLine("📖 Portal de Documentação em:  http://localhost:5000/docs");
+Console.WriteLine("⚡ Swagger / OpenAPI em:       http://localhost:5000/swagger");
 Console.WriteLine("==================================================");
 
 app.Run("http://localhost:5000");

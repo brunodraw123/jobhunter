@@ -1,0 +1,14 @@
+# Diretrizes do Workspace — JobHunter AI
+
+Este projeto segue **Docs-as-Code** (documentação viva em `docs/` + portal `/docs` + Swagger `/swagger`) e evolução incremental guiada por **SOLID**, **Clean Code** e testes automatizados.
+
+## Regras Ativas do Repositório
+
+Consulte e aplique sempre as regras detalhadas em:
+- `.agents/rules/privacy.md` — privacidade, isolamento de segredos/PII, checklist pré-commit e uso obrigatório de `CaptureOnly` em testes.
+- `.agents/rules/living-docs.md` — sincronização de documentação viva (`docs/user/`, `docs/dev/`, ADRs e `docs/dev/roadmap-evolucao.md`) após mudanças validadas que alterem regras de negócio, fluxos ou arquitetura.
+- `.agents/rules/git-commits.md` — checklist pré-commit, formato Conventional Commits e verificação pós-push.
+
+## Diretriz de Evolução Arquitetural
+- Evite adicionar novas regras de negócio diretamente à classe monolítica `Services/JobHunterService.cs`; prefira extrair ou criar serviços coesos seguindo o plano em `docs/dev/roadmap-evolucao.md`.
+- Sempre valide alterações de código com `dotnet build` (e `dotnet test` assim que a suíte xUnit for criada) antes de concluir.

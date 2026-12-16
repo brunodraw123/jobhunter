@@ -1579,8 +1579,12 @@
                 const capturadas = list.filter(a => a.status === 'Capturada').length;
 
                 const processadas = candidatas + revisao + trancadas;
+                const naoProcessadas = Math.max(0, total - processadas);
                 const taxaSucesso = processadas > 0 ? ((candidatas / processadas) * 100).toFixed(1) : '0.0';
                 const taxaGlobal = total > 0 ? ((candidatas / total) * 100).toFixed(1) : '0.0';
+                const pctCandidatasProc = processadas > 0 ? (candidatas / processadas) * 100 : 0;
+                const pctRevisaoProc = processadas > 0 ? (revisao / processadas) * 100 : 0;
+                const pctTrancadasProc = processadas > 0 ? (trancadas / processadas) * 100 : 0;
 
                 // Agrupamento por dia (Tentativas e Candidaturas Efetivas por dia)
                 const dailyMap = {};
@@ -1673,8 +1677,12 @@
                     trancadas,
                     capturadas,
                     processadas,
+                    naoProcessadas,
                     taxaSucesso,
                     taxaGlobal,
+                    pctCandidatasProc,
+                    pctRevisaoProc,
+                    pctTrancadasProc,
                     dailyStats,
                     activeDaysCount,
                     mediaDiaria,
@@ -1898,8 +1906,32 @@
                                 </button>
                             </div>
 
-                            {/* Status Indicators & Log Button */}
-                            <div className="flex items-center gap-2 text-xs">
+                            {/* Status Indicators, Docs Portal, DeepSeek Usage & Log Button */}
+                            <div className="flex flex-wrap items-center justify-center md:justify-end gap-2 text-xs">
+                                <a
+                                    href="/docs/"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-600/70 hover:border-emerald-400 px-3 py-1.5 rounded-lg text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer transition-all shadow-md active:scale-95"
+                                    title="Abrir Portal de Documentação Viva (Modo Usuário, Modo Desenvolvedor, Mermaid & Swagger)"
+                                >
+                                    <i className="fas fa-book-open text-xs text-emerald-400"></i>
+                                    <span>Documentação</span>
+                                    <i className="fas fa-external-link-alt text-[8px] text-emerald-400/80"></i>
+                                </a>
+
+                                <a
+                                    href="https://platform.deepseek.com/usage"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-cyan-600/70 hover:border-cyan-400 px-3 py-1.5 rounded-lg text-cyan-300 hover:text-cyan-200 font-semibold cursor-pointer transition-all shadow-md active:scale-95"
+                                    title="Abrir painel oficial da API DeepSeek para acompanhar consumo, tokens e requisições"
+                                >
+                                    <i className="fas fa-microchip text-xs text-cyan-400"></i>
+                                    <span>DeepSeek Usage</span>
+                                    <i className="fas fa-external-link-alt text-[8px] text-cyan-400/80"></i>
+                                </a>
+
                                 <a
                                     href="/api/logs/raw"
                                     target="_blank"
@@ -4247,35 +4279,72 @@
                                                     <span className="text-emerald-400 font-bold">{analyticsData.realTot}</span> Reais • <span className="text-amber-400 font-bold">{analyticsData.simTot}</span> Testes
                                                 </div>
                                             </div>
-                                            <div className="text-[9.5px] text-slate-500 border-t border-slate-800/80 pt-1 flex items-center justify-between">
-                                                <span>Base de monitoramento</span>
-                                                <span className="text-emerald-400 font-mono">100% gravadas</span>
+                                            <div className="text-[9.5px] text-slate-400 border-t border-slate-800/80 pt-1 flex items-center justify-between gap-1">
+                                                <span>
+                                                    <strong className="text-slate-200 font-mono">{analyticsData.processadas}</strong> processadas
+                                                </span>
+                                                <span className="text-sky-400 font-mono" title="Vagas capturadas ou ainda sem tentativa finalizada">
+                                                    {analyticsData.naoProcessadas} em fila
+                                                </span>
                                             </div>
                                         </div>
 
                                         {/* Card 2: Taxa de Sucesso / Conversão Real */}
-                                        <div className="p-3.5 rounded-xl bg-black/40 border border-emerald-900/60 flex flex-col justify-between hover:border-emerald-700/80 transition-all shadow-sm">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">Taxa de Sucesso</span>
-                                                <div className="w-7 h-7 rounded-lg bg-emerald-950/80 border border-emerald-700 flex items-center justify-center text-emerald-300 text-xs">
+                                        <div
+                                            className="p-3.5 rounded-xl bg-black/40 border border-emerald-900/60 flex flex-col justify-between hover:border-emerald-700/80 transition-all shadow-sm"
+                                            title={`Fórmula: ${analyticsData.candidatas} efetivadas ÷ ${analyticsData.processadas} processadas (${analyticsData.candidatas} efetivadas + ${analyticsData.revisao} revisão + ${analyticsData.trancadas} trancadas) = ${analyticsData.taxaSucesso}%. As ${analyticsData.naoProcessadas} vagas apenas capturadas/em fila não entram na conta.`}
+                                        >
+                                            <div className="flex items-center justify-between gap-1">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">Taxa de Sucesso</span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-800/80 text-[9px] font-mono text-emerald-300 font-bold">
+                                                        {analyticsData.candidatas}/{analyticsData.processadas} proc.
+                                                    </span>
+                                                </div>
+                                                <div className="w-7 h-7 rounded-lg bg-emerald-950/80 border border-emerald-700 flex items-center justify-center text-emerald-300 text-xs shrink-0">
                                                     <i className="fas fa-check-double"></i>
                                                 </div>
                                             </div>
                                             <div className="my-1.5">
-                                                <div className="text-2xl font-bold font-mono text-emerald-400 flex items-baseline gap-1">
+                                                <div className="text-2xl font-bold font-mono text-emerald-400 flex items-baseline gap-1.5">
                                                     <span>{analyticsData.taxaSucesso}%</span>
-                                                    <span className="text-xs text-slate-400 font-normal">efetivadas</span>
+                                                    <span className="text-[11px] text-slate-400 font-normal">das processadas</span>
                                                 </div>
-                                                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1.5">
-                                                    <div
-                                                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-500"
-                                                        style={{ width: `${Math.min(100, Math.max(5, parseFloat(analyticsData.taxaSucesso) || 0))}%` }}
-                                                    ></div>
+                                                {/* Barra Segmentada: Composição exata das vagas processadas */}
+                                                <div className="w-full h-2 bg-slate-800/90 rounded-full overflow-hidden mt-1.5 flex gap-[1px]">
+                                                    {analyticsData.pctCandidatasProc > 0 && (
+                                                        <div
+                                                            className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-500"
+                                                            style={{ width: `${analyticsData.pctCandidatasProc}%` }}
+                                                            title={`Efetivadas: ${analyticsData.candidatas} (${analyticsData.pctCandidatasProc.toFixed(1)}%)`}
+                                                        ></div>
+                                                    )}
+                                                    {analyticsData.pctRevisaoProc > 0 && (
+                                                        <div
+                                                            className="h-full bg-amber-400 transition-all duration-500"
+                                                            style={{ width: `${analyticsData.pctRevisaoProc}%` }}
+                                                            title={`Requer Revisão: ${analyticsData.revisao} (${analyticsData.pctRevisaoProc.toFixed(1)}%)`}
+                                                        ></div>
+                                                    )}
+                                                    {analyticsData.pctTrancadasProc > 0 && (
+                                                        <div
+                                                            className="h-full bg-rose-500/90 transition-all duration-500"
+                                                            style={{ width: `${analyticsData.pctTrancadasProc}%` }}
+                                                            title={`Trancadas: ${analyticsData.trancadas} (${analyticsData.pctTrancadasProc.toFixed(1)}%)`}
+                                                        ></div>
+                                                    )}
                                                 </div>
                                             </div>
-                                            <div className="text-[9.5px] text-slate-400 border-t border-slate-800/80 pt-1 flex items-center justify-between">
-                                                <span>Candidaturas confirmadas:</span>
-                                                <span className="text-emerald-400 font-mono font-bold">{analyticsData.candidatas} vagas</span>
+                                            <div className="text-[9.5px] text-slate-400 border-t border-slate-800/80 pt-1 flex items-center justify-between gap-1">
+                                                <span>
+                                                    Confirmadas: <strong className="text-emerald-400 font-mono">{analyticsData.candidatas}</strong>
+                                                </span>
+                                                <span
+                                                    className="text-slate-400 font-mono"
+                                                    title={`Taxa global considerando todas as ${analyticsData.total} vagas no radar (inclusive as ${analyticsData.naoProcessadas} ainda na fila)`}
+                                                >
+                                                    Global: <strong className="text-cyan-300">{analyticsData.taxaGlobal}%</strong> ({analyticsData.candidatas}/{analyticsData.total})
+                                                </span>
                                             </div>
                                         </div>
 
@@ -4353,6 +4422,72 @@
                                                 <span>Total de tentativas:</span>
                                                 <span className="text-purple-400 font-mono font-bold">{analyticsData.total}</span>
                                             </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Raio-X do Funil: Explicação Visual Transparente da Conta */}
+                                    <div className="mt-1 px-3.5 py-2.5 rounded-xl bg-black/50 border border-emerald-900/50 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-[11px]">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-emerald-400 mr-1">
+                                                <i className="fas fa-calculator"></i>
+                                                <span>Raio-X da Conta:</span>
+                                            </span>
+
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 font-mono">
+                                                <strong className="text-white">{analyticsData.total}</strong>
+                                                <span className="text-[10px] text-slate-400 font-sans">no radar</span>
+                                            </span>
+
+                                            {analyticsData.naoProcessadas > 0 && (
+                                                <>
+                                                    <span className="text-slate-500 font-mono">−</span>
+                                                    <span
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-950/60 border border-dashed border-sky-700/80 text-sky-300 font-mono"
+                                                        title="Vagas apenas capturadas/em espera ainda não foram processadas pelo robô, por isso ficam fora da taxa de sucesso"
+                                                    >
+                                                        <strong>{analyticsData.naoProcessadas}</strong>
+                                                        <span className="text-[10px] font-sans">em fila/capturadas</span>
+                                                    </span>
+                                                </>
+                                            )}
+
+                                            <span className="text-slate-500 font-mono">=</span>
+
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/50 border border-emerald-700/70 text-emerald-200 font-mono">
+                                                <strong className="text-emerald-300">{analyticsData.processadas}</strong>
+                                                <span className="text-[10px] text-emerald-300/80 font-sans">processadas (base)</span>
+                                            </span>
+
+                                            <i className="fas fa-arrow-right text-[9px] text-slate-500 mx-0.5"></i>
+
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/90 border border-emerald-500/60 text-emerald-300 font-mono font-bold">
+                                                <i className="fas fa-check text-[9px]"></i>
+                                                <span>{analyticsData.candidatas} efetivadas</span>
+                                            </span>
+
+                                            {analyticsData.revisao > 0 && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-950/70 border border-amber-700/70 text-amber-300 font-mono">
+                                                    <i className="fas fa-exclamation-triangle text-[9px]"></i>
+                                                    <span>{analyticsData.revisao} revisão</span>
+                                                </span>
+                                            )}
+
+                                            {analyticsData.trancadas > 0 && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-950/70 border border-rose-700/70 text-rose-300 font-mono">
+                                                    <i className="fas fa-lock text-[9px]"></i>
+                                                    <span>{analyticsData.trancadas} trancadas</span>
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] xl:border-l xl:border-slate-800 xl:pl-3 shrink-0">
+                                            <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-700/70 text-emerald-300 font-bold">
+                                                {analyticsData.candidatas} ÷ {analyticsData.processadas} = {analyticsData.taxaSucesso}%
+                                            </span>
+                                            <span className="text-slate-500">•</span>
+                                            <span className="text-slate-400" title="Efetivação sobre todas as vagas no radar (incluindo fila)">
+                                                Global: <strong className="text-cyan-300">{analyticsData.candidatas} ÷ {analyticsData.total} = {analyticsData.taxaGlobal}%</strong>
+                                            </span>
                                         </div>
                                     </div>
                                 </div>
@@ -4591,6 +4726,9 @@
                                                         <span className="text-[10px] text-slate-400 uppercase tracking-wider">
                                                             Efetivação
                                                         </span>
+                                                        <span className="text-[9.5px] font-mono text-emerald-300/80 mt-0.5">
+                                                            {analyticsData.candidatas}/{analyticsData.processadas} proc.
+                                                        </span>
                                                     </div>
                                                 </>
                                             ) : (
@@ -4600,8 +4738,13 @@
                                             )}
                                         </div>
 
-                                        <div className="mt-2 pt-2 border-t border-slate-800/80 text-[10px] text-slate-400 text-center">
-                                            {analyticsData.candidatas} de {analyticsData.processadas} vagas processadas foram aplicadas com sucesso
+                                        <div className="mt-2 pt-2 border-t border-slate-800/80 text-[10px] text-slate-400 text-center space-y-0.5">
+                                            <div>
+                                                <strong className="text-emerald-400 font-mono">{analyticsData.candidatas}</strong> de <strong className="text-slate-200 font-mono">{analyticsData.processadas}</strong> vagas processadas foram efetivadas
+                                            </div>
+                                            <div className="text-[9.5px] text-slate-500 font-mono">
+                                                {analyticsData.naoProcessadas} em fila/capturadas fora do cálculo • Global: {analyticsData.taxaGlobal}% ({analyticsData.candidatas}/{analyticsData.total})
+                                            </div>
                                         </div>
                                     </div>
 
@@ -4820,8 +4963,30 @@
                                                         <span>Efetividade Geral</span>
                                                     </div>
                                                     <p className="text-[11px] text-slate-300">
-                                                        Sua taxa de efetivação está em <strong className="text-emerald-400">{analyticsData.taxaSucesso}%</strong> das vagas processadas.
+                                                        Sua taxa de efetivação está em <strong className="text-emerald-400">{analyticsData.taxaSucesso}%</strong> (<strong className="font-mono text-emerald-300">{analyticsData.candidatas}/{analyticsData.processadas}</strong> processadas) e <strong className="text-cyan-300 font-mono">{analyticsData.taxaGlobal}%</strong> sobre o total de {analyticsData.total} vagas no radar.
                                                     </p>
+                                                </div>
+
+                                                <div className="p-3 rounded-lg bg-black/40 border border-cyan-900/60 text-xs space-y-1.5">
+                                                    <div className="font-bold text-cyan-400 flex items-center justify-between">
+                                                        <span className="flex items-center gap-1.5">
+                                                            <i className="fas fa-microchip text-[10px]"></i>
+                                                            <span>Motor IA DeepSeek</span>
+                                                        </span>
+                                                        <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/80">API</span>
+                                                    </div>
+                                                    <p className="text-[11px] text-slate-300">
+                                                        Acompanhe o consumo de tokens, custos e volume de requisições em tempo real no console oficial da DeepSeek.
+                                                    </p>
+                                                    <a
+                                                        href="https://platform.deepseek.com/usage"
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline underline-offset-2 transition-colors"
+                                                    >
+                                                        <span>Abrir platform.deepseek.com/usage</span>
+                                                        <i className="fas fa-external-link-alt text-[9px]"></i>
+                                                    </a>
                                                 </div>
 
                                                 <div className="p-3 rounded-lg bg-black/40 border border-slate-800 text-xs space-y-1">

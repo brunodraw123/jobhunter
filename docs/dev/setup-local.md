@@ -1,0 +1,94 @@
+# Setup Local e Segurança
+
+Guia para desenvolvedores clonarem, configurarem e executarem o **JobHunter AI** localmente com segurança.
+
+---
+
+## 1. Pré-requisitos
+
+- **.NET 8 SDK** (`dotnet --version` >= `8.0`)
+- **SQL Server** local (Express, Developer ou LocalDB) acessível via `Integrated Security` ou connection string customizada
+- **Browsers do Microsoft Playwright** (Chromium)
+
+---
+
+## 2. Passo a Passo de Instalação
+
+```powershell
+# 1. Clonar o repositório
+git clone https://github.com/brunodraw123/jobhunter.git
+cd jobhunter
+
+# 2. Restaurar pacotes e compilar
+dotnet build
+
+# 3. Instalar o navegador Chromium do Playwright (apenas na primeira vez)
+pwsh bin/Debug/net8.0/playwright.ps1 install chromium
+```
+
+---
+
+## 3. Configuração de Segredos e Perfil Local
+
+Por segurança, **nenhuma chave de API, dado pessoal ou cookie de sessão é versionado no Git** (todos estão protegidos no `.gitignore`).
+
+### 3.1 Perfil do Candidato (`candidate_profile.json`)
+Crie seu arquivo local a partir do modelo:
+
+```powershell
+Copy-Item candidate_profile.example.json candidate_profile.json
+```
+
+Edite `candidate_profile.json` com seus dados reais (nome, e-mail, telefone, cidade, LinkedIn, pretensão salarial e anos de experiência).
+
+### 3.2 Chave de IA e Banco (`appsettings.Development.json`)
+Crie ou edite `appsettings.Development.json` na raiz do projeto (ignorado pelo Git):
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "DeepSeek": {
+    "ApiKey": "sua-chave-deepseek-aqui",
+    "BaseUrl": "https://api.deepseek.com",
+    "Model": "deepseek-chat"
+  }
+}
+```
+
+> **Diretório de currículos:** em `appsettings.json`, `JobHunter:CvDirectory` vem como `null` para resolver automaticamente para `<raiz-do-projeto>/CVs`. Crie a pasta `CVs/` e coloque seus arquivos `.docx`/`.pdf` lá.
+
+---
+
+## 4. Executando a Aplicação
+
+```powershell
+# Executa em ambiente Development (carrega appsettings.Development.json)
+$env:ASPNETCORE_ENVIRONMENT='Development'
+dotnet run --no-launch-profile
+```
+
+URLs disponíveis ao iniciar:
+- **Painel Principal:** `http://localhost:5000`
+- **Portal de Documentação Viva:** `http://localhost:5000/docs`
+- **Swagger / OpenAPI:** `http://localhost:5000/swagger`
+
+### Modo Auxiliar CLI (Login Indeed)
+```powershell
+dotnet run -- --login-indeed
+```
+Abre uma janela dedicada do Chromium para autenticação manual no Indeed e grava a sessão em `indeed_state.json`.
+
+---
+
+## 5. Checklist de Segurança antes de Commits
+
+Nunca suba para o Git:
+- `appsettings.Development.json`, `.env*` ou chaves `sk-...`
+- `candidate_profile.json` e pasta `CVs/`
+- `linkedin_state.json`, `indeed_state.json` ou `*_state.json`
+- Logs e prints de debug (`wwwroot/logs/`, `wwwroot/audit_log.txt`, `wwwroot/*_debug.png`)
