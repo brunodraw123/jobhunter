@@ -9,6 +9,13 @@ Consulte e aplique sempre as regras detalhadas em:
 - `.agents/rules/living-docs.md` — sincronização de documentação viva (`docs/user/`, `docs/dev/`, ADRs e `docs/dev/roadmap-evolucao.md`) após mudanças validadas que alterem regras de negócio, fluxos ou arquitetura.
 - `.agents/rules/git-commits.md` — checklist pré-commit, formato Conventional Commits e verificação pós-push.
 
+## Skills do Repositório (sob demanda)
+
+Procedimentos multi-etapas reutilizáveis disponíveis em `.agents/skills/`:
+- `audit-filters-health` — auditoria de saúde dos filtros e raspagem no SQL Server (`scripts/audit-report.ps1`).
+- `debug-linkedin-dom` — runbook de inspeção Playwright quando o LinkedIn altera seletores/DOM.
+- `solid-refactor-step` — roteiro incremental de refatoração SOLID/Clean Code com xUnit e atualização de docs.
+
 ## Diretriz de Evolução Arquitetural
 - Evite adicionar novas regras de negócio diretamente à classe monolítica `Services/JobHunterService.cs`; prefira extrair ou criar serviços coesos seguindo o plano em `docs/dev/roadmap-evolucao.md`.
 - Sempre valide alterações de código com `dotnet build` (e `dotnet test` assim que a suíte xUnit for criada) antes de concluir.

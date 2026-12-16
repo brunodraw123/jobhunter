@@ -60,6 +60,7 @@ flowchart TB
 | `wwwroot/index.html` | Painel SPA em React (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria). |
 | `wwwroot/docs/index.html` | Portal web de documentação viva renderizando `docs/**/*.md` com Mermaid e alternância Usuário/Desenvolvedor. |
 | `docs/` | Documentação *Docs-as-Code* separada em `user/`, `dev/` e `dev/adr/`. |
+| `AGENTS.md` e `.agents/` | Customizações de Engenharia Assistida por IA: **Rules** (`privacy`, `living-docs`, `git-commits`) e **Skills** (`audit-filters-health`, `debug-linkedin-dom`, `solid-refactor-step`). |
 
 ---
 
