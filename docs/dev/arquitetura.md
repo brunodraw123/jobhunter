@@ -22,7 +22,8 @@ flowchart TB
     end
 
     subgraph Core["Camada de Serviços (Services/)"]
-        JH["JobHunterService\n(Orquestração, Scraping, Triagem, Autofill)"]
+        JH["JobHunterService\n(Orquestração, Scraping, Seleção de CV, Autofill)"]
+        FE["JobFilterEngine (IJobFilterEngine)\n(Triagem Determinística — 60 testes xUnit)"]
         DS["DeepSeekService\n(Respostas de Formulário e Diagnóstico de Modal)"]
     end
 
@@ -39,6 +40,7 @@ flowchart TB
     API --> JH
     API --> SQL
     DOCAPI --> FS
+    JH --> FE
     JH --> PW
     JH --> DS
     JH --> SQL
@@ -53,8 +55,10 @@ flowchart TB
 | Caminho | Responsabilidade |
 |---|---|
 | `Program.cs` | Bootstrap ASP.NET Core, modo CLI `--login-indeed`, Minimal APIs, Swagger/OpenAPI, Docs API e inicialização do banco. |
-| `Services/JobHunterService.cs` | Motor principal (Singleton): ciclo de execução, fila em lote, raspagem LinkedIn/Indeed, filtros de triagem, seleção de CV e preenchimento de formulários. |
+| `Services/JobHunterService.cs` | Motor principal (Singleton): ciclo de execução, fila em lote, raspagem LinkedIn/Indeed, seleção de CV e preenchimento de formulários (delega triagem para `IJobFilterEngine`). |
+| `Services/Filtering/` | `IJobFilterEngine` + `JobFilterEngine`: motor puro e determinístico de triagem (senioridade, stack `.NET`/React, PcD, títulos genéricos e validação ao vivo). |
 | `Services/DeepSeekService.cs` | Cliente HTTP para a API da DeepSeek: seleção de dropdowns, resposta a perguntas abertas e diagnóstico JSON de modais travados. |
+| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests.cs` — 60 casos cobrindo regras e regressões). |
 | `Data/JobHunterDbContext.cs` | Contexto EF Core mapeando as 5 tabelas do SQL Server e índices únicos de deduplicação. |
 | `Models/*.cs` | Entidades de persistência e modelo `CandidateProfile`. |
 | `wwwroot/index.html` | Painel SPA em React (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria). |

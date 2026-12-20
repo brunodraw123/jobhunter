@@ -26,12 +26,12 @@ flowchart LR
 
 | Ponto Atual | Problema (Clean Code / SOLID) | Direção de Melhoria |
 |---|---|---|
-| `Services/JobHunterService.cs` (`~389 KB`) | **Violação de SRP (God Class):** mistura Playwright, scraping de 2 plataformas, filtros, seleção de CV, preenchimento de modal, logs e persistência. Também possui quebras de linha `\r\r\n` duplicadas. | Quebrar em serviços pequenos e coesos por responsabilidade + interfaces claras (`IJobPlatformScraper`, `IJobFilterEngine`, `IResumeSelector`, `IFormAutofillEngine`). |
+| `Services/JobHunterService.cs` (`~6.730 linhas`) | **Violação de SRP (God Class em refatoração):** já teve as quebras de linha normalizadas e `JobFilterEngine` extraído; ainda concentra Playwright, scraping de 2 plataformas, seleção de CV, preenchimento de modal, logs e persistência. | Continuar quebra em serviços pequenos e coesos (`IResumeSelector`, `IJobPlatformScraper`, `IFormAutofillEngine`). |
 | `wwwroot/index.html` (`~5.100 linhas`) | **Monólito de Front-End:** React, estado, gráficos e estilos em um único arquivo HTML sem tipagem estática. | Migrar para **Vite + React + TypeScript** com componentes por domínio e cliente HTTP tipado. |
 | `Program.cs` (`~700 linhas`) | Mistura CLI, ~20 endpoints, DDL manual via `ExecuteSqlRaw` e seed pessoal hardcoded. | Modularizar endpoints (`Endpoints/*.cs`), adotar **EF Core Migrations** reais e remover seed hardcoded. |
 | `Services/DeepSeekService.cs` | **Violação de DIP:** acoplado ao DeepSeek; parsing manual de JSON com `IndexOf('[')`; regras de perfil duplicadas no prompt. | Abstrair via **`Microsoft.Extensions.AI` (`IChatClient`)** + **Structured Outputs** (JSON Schema) + prompts 100% orientados a `CandidateProfile`. |
 | Execução assíncrona (`_ = service.StartHuntAsync`) | *Fire-and-forget* em `Singleton` dificulta cancelamento limpo, concorrência e observabilidade de erros. | Migrar para fila em `System.Threading.Channels` + `BackgroundService` (`IHostedService`). |
-| Ausência de testes automatizados | Alterações em filtros ou parsers dependem de validação manual. | Criar `JobHunterApp.Tests` (**xUnit**) cobrindo filtros determinísticos e **Evals** para prompts de IA. |
+| Testes automatizados (`JobHunterApp.Tests`) | Cobertura inicial de 60 testes xUnit em `JobFilterEngine`; ainda faltam testes para seleção de CV/idioma e **Evals** de IA. | Expandir `JobHunterApp.Tests` a cada módulo extraído e adicionar suíte de **Evals** para prompts de IA. |
 | CORS permissivo (`AllowAnyOrigin`) | Mais aberto do que o necessário para uso local. | Restringir para origens locais (`http://localhost:5000`) configuráveis via `appsettings.json`. |
 
 ---
@@ -39,10 +39,10 @@ flowchart LR
 ## Plano Incremental de Execução (Checklist Vivo)
 
 ### Fase 1 — SOLID, Clean Code e Testes Unitários (`xUnit`)
-- [ ] Normalizar quebras de linha em `Services/JobHunterService.cs`.
-- [ ] Extrair regras puras para `Services/Filtering/JobFilterEngine.cs` (`IsSeniorOrIntern`, `HasDotNetOrCSharp`, `HasReactOrFrontend`, `IsPcdExclusive`, `HasIncompatibleTechInTitle`, `IsGenericDevTitle`).
+- [x] Normalizar quebras de linha em `Services/JobHunterService.cs`.
+- [x] Extrair regras puras para `Services/Filtering/JobFilterEngine.cs` + `IJobFilterEngine` (`IsSeniorOrIntern`, `HasDotNetOrCSharp`, `HasReactOrFrontend`, `IsPcdExclusive`, `HasIncompatibleTechInTitle`, `IsGenericDevTitle` e `EvaluateInitialScreening`).
 - [ ] Extrair `Services/Resume/ResumeSelector.cs` (`AnalyzeJob` + mapeamento de arquivos em `CVs/`).
-- [ ] Criar projeto `JobHunterApp.Tests` (xUnit) cobrindo casos reais de títulos, idiomas, stacks e exceções (`Pleno/Sênior`, `React-only`, `PcD`).
+- [x] Criar projeto `JobHunterApp.Tests` (xUnit) cobrindo casos reais de títulos, stacks e exceções (`Pleno/Sênior`, `Senior` em Link Salvo, `React-only`, `PcD`, stacks incompatíveis) — **60/60 testes passando**.
 - [ ] Restringir CORS em `Program.cs` e limpar textos pessoais padrão remanescentes em `Models/CandidateProfile.cs`.
 
 ### Fase 2 — Desacoplamento de Scraping e Organização de `Program.cs`

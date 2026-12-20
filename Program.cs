@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using JobHunterApp.Data;
 using JobHunterApp.Models;
 using JobHunterApp.Services;
+using JobHunterApp.Services.Filtering;
 
 // MODO DEDICADO: Assistente Visual de Autenticação do Indeed na Área de Trabalho
 if (args.Contains("--login-indeed"))
@@ -114,6 +115,9 @@ builder.Services.AddDbContext<JobHunterDbContext>(options =>
 
 // Registrar servico de IA DeepSeek
 builder.Services.AddHttpClient<DeepSeekService>();
+
+// Registrar motor puro de filtros de vagas (SOLID / DIP)
+builder.Services.AddSingleton<IJobFilterEngine, JobFilterEngine>();
 
 // Registrar servico de automacao como Singleton
 builder.Services.AddSingleton<JobHunterService>();

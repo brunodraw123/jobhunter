@@ -67,9 +67,8 @@ Crie ou edite `appsettings.Development.json` na raiz do projeto (ignorado pelo G
 ## 4. Executando a Aplicação
 
 ```powershell
-# Executa em ambiente Development (carrega appsettings.Development.json)
-$env:ASPNETCORE_ENVIRONMENT='Development'
-dotnet run --no-launch-profile
+# Sobe o servidor em ambiente Development (carrega appsettings.Development.json) na porta 5000
+dotnet run
 ```
 
 URLs disponíveis ao iniciar:
