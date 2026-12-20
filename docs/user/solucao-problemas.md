@@ -43,3 +43,9 @@ Respostas rápidas para os imprevistos mais comuns durante a operação do **Job
 
 ## 6. Erro ao conectar no SQL Server ao subir o app
 - Confirme que a instância local do SQL Server está em execução e que a `ConnectionStrings:DefaultConnection` em `appsettings.json` aponta para o servidor correto (`Server=localhost;Database=JobHunterDb;Integrated Security=True;TrustServerCertificate=True;`).
+
+---
+
+## 7. Vaga ficou em `Requer Revisão` após travar em alguma etapa do modal
+- Quando o **Modo Copiloto (60s)** expira sem avanço, o robô salva automaticamente uma **Caixa-Preta da falha** em `wwwroot/debug/failures/{jobId}_step{n}.json` (com erros, campos inválidos, ações da IA e um print `.png` — pasta ignorada pelo Git).
+- Você pode concluir a vaga pelo link direto no painel ou pedir ao assistente para diagnosticar as últimas falhas usando a skill `debug-failed-apply` (sem precisar tirar prints manualmente).

@@ -243,7 +243,7 @@ O usuário candidato é:
 - Nome: {profile.DadosPessoais.NomeCompleto}
 - Celular: {profile.DadosPessoais.Telefone}
 - Email: {profile.DadosPessoais.Email}
-- Cidade: {profile.DadosPessoais.Cidade}, SP, Brasil
+- Cidade: {profile.DadosPessoais.Cidade}, {profile.DadosPessoais.Estado}, {profile.DadosPessoais.Pais}
 - C# / .NET: {profile.TempoExperienciaAnos.CSharp} anos
 - SQL Server: {profile.TempoExperienciaAnos.SQLServer} anos
 - React: {profile.TempoExperienciaAnos.React} anos
@@ -253,22 +253,25 @@ O usuário candidato é:
 - Autorizado a trabalhar no Brasil: Sim
 - Precisa de visto / sponsorship: Não
 
-Sua tarefa: Analisar o JSON da estrutura atual do modal do formulário do LinkedIn (campos, valores atuais, erros na tela, botões) e identificar:
-1. Algum campo obrigatório que está vazio ou inválido?
-2. Algum radio group (ex: Sim/Não) que precisa ser marcado?
-3. Qual botão específico precisa ser clicado para avançar a tela (ex: o botão 'Avançar', 'Review', 'Next' no rodapé)?
+Sua tarefa: Analisar o JSON da estrutura atual do modal do formulário do LinkedIn (`errors`, `invalidFields`, `fields` e `textSnippet`) e resolver TODOS os campos pendentes/inválidos de uma só vez:
+1. Verifique TODOS os itens em `invalidFields` e todos os campos obrigatórios vazios ou com placeholder ('Mês', 'Ano', 'Selecionar', 'Select').
+2. Em etapas de experiência profissional ('Dates of employment' / 'Work experience'), se faltarem datas From/To ('Mês' e 'Ano'), preencha TODOS os selects pendentes (ex.: From = 'Junho'/'2023' e To = 'Julho'/'2023', respeitando exatamente os textos existentes em `options`).
+3. Em radio groups (ex.: Sim/Não), marque a opção adequada pelo `idx` do input radio desejado.
+4. Por fim, inclua a ação 'click' usando o `idx` exato do botão primário de avanço ('Avançar', 'Avaliar', 'Revisar', 'Next', 'Review', 'Enviar candidatura').
 
-Retorne ESTRITAMENTE um array JSON de ações para o robô executar, sem markdown, sem explicações fora do JSON.
-Exemplo de formato:
+Retorne ESTRITAMENTE um array JSON de ações para o robô executar, sem markdown e sem explicações fora do JSON.
+Exemplo de formato (SEMPRE inclua o campo numérico `idx` vindo de `fields[i].idx`):
 [
-  {{ ""action"": ""fill"", ""selector"": ""input[id='...']"", ""value"": ""4"", ""reason"": ""Preencher anos de experiência"" }},
-  {{ ""action"": ""click"", ""selector"": ""button.artdeco-button--primary"", ""value"": """", ""reason"": ""Clicar no botão para avançar"" }}
+  {{ ""action"": ""fill"", ""idx"": 12, ""selector"": ""#campo"", ""value"": ""4"", ""reason"": ""Preencher anos de experiência"" }},
+  {{ ""action"": ""select"", ""idx"": 15, ""selector"": """", ""value"": ""Julho"", ""reason"": ""Selecionar mês de término"" }},
+  {{ ""action"": ""click"", ""idx"": 28, ""selector"": """", ""value"": """", ""reason"": ""Clicar no botão Avançar/Avaliar"" }}
 ]
-Ações suportadas: 'fill' (preencher texto/número/tel), 'click' (clicar em botão/radio/checkbox), 'select' (selecionar opção em dropdown).
-Regras estritas para o campo 'selector':
-- Use seletores CSS válidos e simples, preferencialmente por ID (ex: '#ember123') ou por tag e tipo (ex: 'input[type=""radio""]').
+Ações suportadas: 'fill' (preencher texto/número/tel), 'click' (clicar em botão/radio/checkbox), 'select' (selecionar opção em dropdown usando o texto exato presente em `options`).
+Regras estritas:
+- SEMPRE informe o campo numérico `idx` correspondente ao item em `fields`!
+- NUNCA retorne seletores genéricos como 'button[type=button]', 'button' ou 'input[type=radio]' sem `idx`.
 - NUNCA inclua aspas francesas ou caracteres especiais como « ou » no seletor.
-- Se a tela estiver na seleção de currículo e um currículo já estiver marcado (checked: true), NÃO clique no radio de novo; apenas emita a ação 'click' no botão de avançar ('button.artdeco-button--primary').";
+- Se a tela estiver na seleção de currículo e um currículo já estiver marcado (checked: true), NÃO clique no radio de novo; apenas emita a ação 'click' no `idx` do botão de avançar.";
 
             var userPrompt = $"Estrutura do Modal do LinkedIn:\n{modalStructureJson}\n\nRetorne as ações em JSON para destravar e avançar o formulário:";
 

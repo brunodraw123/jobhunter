@@ -2669,36 +2669,33 @@ public class JobHunterService
             // a) Seleção inteligente do currículo ideal entre os já carregados na conta do LinkedIn
             try
             {
-                // Diagnóstico inicial e detecção robusta da seção de currículo estritamente dentro do modal
+                // Diagnóstico inicial e detecção estrita da seção de currículo apenas dentro do modal ativo (sem cair em document.body!)
                 bool hasDocSection = await page.EvaluateAsync<bool>(@"() => {
-                    const modal = document.querySelector('[data-easy-apply-active-modal=""true""]')
-                        || document.querySelector('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]')
-                        || document.body;
+                    const direct = document.querySelector('[data-easy-apply-active-modal=""true""], #artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]');
+                    const dialogs = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble'));
+                    const modal = direct || dialogs.find(d => d.querySelector('form, input, select, button')) || null;
                     if (!modal) return false;
+
+                    // 1. Elementos DOM inequívocos de upload/seleção de currículo
+                    if (modal.querySelector('input[type=""file""], .jobs-document-upload, [data-test-document-upload], .jobs-resume-picker__resume')) {
+                        return true;
+                    }
 
                     const norm = (s) => (s || '').toLowerCase()
                         .replace(/[áàãâ]/g, 'a').replace(/[éê]/g, 'e').replace(/í/g, 'i')
                         .replace(/[óõô]/g, 'o').replace(/ú/g, 'u').replace(/ç/g, 'c')
-                        .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+                        .replace(/[^a-z0-9. ]/g, ' ').replace(/\s+/g, ' ').trim();
 
-                    const fullModalText = norm((modal.innerText || '') + ' ' + (modal.textContent || ''));
+                    const modalText = norm(modal.innerText || '');
 
-                    // 1. Palavras-chave inconfundíveis de etapa de currículo
-                    if (fullModalText.includes('curriculo') || 
-                        fullModalText.includes('resume') || 
-                        fullModalText.includes('carregar curriculo') || 
-                        fullModalText.includes('upload resume') || 
-                        fullModalText.includes('selecione ou carregue') ||
-                        fullModalText.includes('doc docx ou pdf') ||
-                        fullModalText.includes('menos de 2 mb') ||
-                        fullModalText.includes('bruno nascimento') ||
-                        fullModalText.includes('cv net') ||
-                        fullModalText.includes('cv fullstack')) {
-                        return true;
-                    }
-
-                    // 2. Elementos DOM específicos de currículo
-                    if (modal.querySelector('input[type=""file""], .jobs-document-upload, [data-test-document-upload]')) {
+                    // 2. Palavras-chave exclusivas da etapa de currículo (nunca nome do usuário nem perguntas genéricas)
+                    if (modalText.includes('carregar curriculo') ||
+                        modalText.includes('upload resume') ||
+                        modalText.includes('selecione ou carregue') ||
+                        modalText.includes('doc docx ou pdf') ||
+                        modalText.includes('menos de 2 mb') ||
+                        modalText.includes('.docx') ||
+                        modalText.includes('.pdf')) {
                         return true;
                     }
 
@@ -2742,9 +2739,7 @@ public class JobHunterService
                         if (radios.length === 0) {
                             radios = Array.from(modal.querySelectorAll('.jobs-document-upload__item input[type=""radio""], [data-test-document-upload-item] input[type=""radio""], .jobs-resume-picker__resume input[type=""radio""]'));
                         }
-                        if (radios.length === 0) {
-                            radios = Array.from(modal.querySelectorAll('input[type=""radio""], [role=""radio""]'));
-                        }
+                        // Nunca usar fallback cego em todos os input[type=radio] do modal (evita confundir perguntas Sim/Não com currículos!)
 
                         // Para cada rádio individual, identificar seu cartão isolado (garantindo 1 cartão por rádio, sem agrupar irmãos)
                         const uniqueCards = [];
@@ -4342,6 +4337,59 @@ public class JobHunterService
                 continue;
             }
 
+            string lastModalSnapshot = "";
+            List<FormAction>? lastAiActions = null;
+
+            async Task SaveFailureBlackBoxAsync(string reason, string snapshotJson, List<FormAction>? aiActions)
+            {
+                try
+                {
+                    string safeJobId = Regex.Replace(job.Id ?? "unknown", @"[^a-zA-Z0-9_-]", "");
+                    if (string.IsNullOrWhiteSpace(safeJobId)) safeJobId = "unknown";
+                    string failDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "debug", "failures");
+                    Directory.CreateDirectory(failDir);
+
+                    string baseName = $"{safeJobId}_step{step}";
+                    string jsonPath = Path.Combine(failDir, $"{baseName}.json");
+                    string pngPath = Path.Combine(failDir, $"{baseName}.png");
+
+                    object parsedSnapshot = snapshotJson;
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(snapshotJson))
+                            parsedSnapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
+                    }
+                    catch { }
+
+                    var blackBox = new
+                    {
+                        capturedAtUtc = DateTime.UtcNow,
+                        jobId = job.Id,
+                        jobTitle = job.Title,
+                        company = job.Company,
+                        jobUrl = job.Url,
+                        step,
+                        reason,
+                        aiActions,
+                        modalSnapshot = parsedSnapshot
+                    };
+
+                    await File.WriteAllTextAsync(
+                        jsonPath,
+                        JsonSerializer.Serialize(blackBox, new JsonSerializerOptions { WriteIndented = true }),
+                        System.Text.Encoding.UTF8,
+                        ct);
+
+                    try { await page.ScreenshotAsync(new() { Path = pngPath, FullPage = false }); } catch { }
+
+                    AddLog($"📦 [CAIXA-PRETA] Snapshot completo da falha salvo em wwwroot/debug/failures/{baseName}.json");
+                }
+                catch (Exception bbEx)
+                {
+                    AddLog($"[AVISO CAIXA-PRETA] {bbEx.Message}");
+                }
+            }
+
             // =========================================================================
             // 🧠 CAMADA 1.5: DEEPSEEK AUTO-HEALING / AUTO-CORREÇÃO EM TEMPO REAL
             // =========================================================================
@@ -4353,18 +4401,29 @@ public class JobHunterService
                     var modalSnapshot = await page.EvaluateAsync<string>(@"() => {
                         const getModal = () => {
                             const outlet = document.querySelector('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]');
-                            if (outlet) return outlet;
+                            if (outlet && outlet.querySelector('input, select, textarea, button')) return outlet;
                             const candidates = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')));
                             for (const c of candidates) {
-                                if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload')) return c;
+                                if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload, select, input')) return c;
                                 const txt = (c.innerText || '').toLowerCase();
                                 if (txt.includes('candidate-se') || txt.includes('apply')) return c;
                             }
-                            return candidates[0] || document.body;
+                            return outlet || candidates[0] || document.body;
                         };
                         const modal = getModal();
 
-                        const errors = Array.from(modal.querySelectorAll('.artdeco-inline-feedback--error, .fb-form-element--error, [role=""alert""]')).map(e => e.innerText.trim()).filter(Boolean);
+                        const isPlaceholder = (txt) => {
+                            const low = (txt || '').toLowerCase().trim();
+                            return !low || low.includes('selecionar') || low.includes('selecione') || low.includes('select an') || low === 'select'
+                                || low === 'mês' || low === 'mes' || low === 'month' || low === 'ano' || low === 'year' || low === '--' || low === '-';
+                        };
+
+                        const errorEls = Array.from(modal.querySelectorAll('.artdeco-inline-feedback--error, .fb-form-element--error, [role=""alert""], p, span, div'))
+                            .filter(e => e.children.length === 0)
+                            .map(e => (e.innerText || '').trim())
+                            .filter(t => t && (t.toLowerCase().includes('obrigatório') || t.toLowerCase().includes('required') || t.toLowerCase().includes('inválido') || t.toLowerCase().includes('please enter') || t.toLowerCase().includes('por favor')));
+                        const errors = Array.from(new Set(errorEls)).slice(0, 20);
+
                         const fields = Array.from(modal.querySelectorAll('input, select, textarea, button')).map((el, idx) => {
                             el.setAttribute('data-ea-idx', String(idx));
                             let label = '';
@@ -4373,28 +4432,48 @@ public class JobHunterService
                             }
                             const parentLabel = el.closest('label');
                             if (parentLabel) label += ' ' + parentLabel.innerText;
-                            const container = el.closest('.jobs-easy-apply-form-section__grouping, .fb-dash-form-element, fieldset');
-                            if (container) label += ' ' + container.innerText;
+                            const container = el.closest('.jobs-easy-apply-form-section__grouping, .fb-dash-form-element, fieldset, div');
+                            if (container && container.innerText && container.innerText.length < 300) label += ' ' + container.innerText;
+
+                            const tag = el.tagName.toLowerCase();
+                            const selectedText = (tag === 'select' && el.selectedIndex >= 0 && el.options[el.selectedIndex])
+                                ? (el.options[el.selectedIndex].text || '').trim()
+                                : '';
+                            const isReq = el.hasAttribute('required') || el.getAttribute('aria-required') === 'true';
+                            const isInvalid = el.getAttribute('aria-invalid') === 'true'
+                                || (tag === 'select' && !el.disabled && isPlaceholder(selectedText))
+                                || (isReq && (tag === 'input' || tag === 'textarea') && el.type !== 'radio' && el.type !== 'checkbox' && !(el.value || '').trim());
 
                             return {
                                 idx: idx,
-                                tag: el.tagName.toLowerCase(),
+                                tag: tag,
                                 type: el.type || '',
                                 id: el.id || '',
                                 name: el.name || '',
                                 value: el.value || '',
-                                label: label.trim().substring(0, 100),
-                                text: el.innerText ? el.innerText.trim().substring(0, 60) : '',
-                                isRequired: el.hasAttribute('required') || el.getAttribute('aria-required') === 'true',
-                                isChecked: el.checked,
-                                disabled: el.disabled,
-                                options: el.tagName.toLowerCase() === 'select' ? Array.from(el.options).map(o => (o.text || '').trim()).filter(Boolean) : []
+                                selectedText: selectedText,
+                                label: label.replace(/\s+/g, ' ').trim().substring(0, 140),
+                                text: el.innerText ? el.innerText.replace(/\s+/g, ' ').trim().substring(0, 60) : '',
+                                isRequired: isReq,
+                                isInvalid: isInvalid,
+                                isChecked: !!el.checked,
+                                disabled: !!el.disabled,
+                                options: tag === 'select' ? Array.from(el.options).map(o => (o.text || '').trim()).filter(Boolean).slice(0, 60) : []
                             };
+                        }).filter(f => f.type !== 'hidden');
+
+                        const invalidFields = fields.filter(f => f.isInvalid && !f.disabled);
+                        return JSON.stringify({
+                            errors,
+                            invalidFields,
+                            fields,
+                            textSnippet: (modal.innerText || '').substring(0, 3500)
                         });
-                        return JSON.stringify({ errors, fields: fields.filter(f => f.type !== 'hidden'), textSnippet: modal.innerText.substring(0, 1500) });
                     }");
+                    lastModalSnapshot = modalSnapshot;
 
                     var actions = await _deepSeekService.DiagnoseAndSolveModalAsync(modalSnapshot, job.Title, profile, msg => AddLog(msg), ct);
+                    lastAiActions = actions;
                     if (actions != null && actions.Any())
                     {
                         AddLog($"🧠 [DEEPSEEK AUTO-HEALING] {actions.Count} ação(ões) corretiva(s) identificada(s) pela IA:");
@@ -4431,16 +4510,25 @@ public class JobHunterService
                                     ? cleanSelector.Substring(4, cleanSelector.Length - 5)
                                     : (!looksLikeCssSelector ? cleanSelector : ""));
 
+                            bool isGenericButtonSelector = !act.Idx.HasValue && (
+                                cleanSelector.Equals("button", StringComparison.OrdinalIgnoreCase)
+                                || cleanSelector.Equals("button[type=button]", StringComparison.OrdinalIgnoreCase)
+                                || cleanSelector.Equals("button[type=submit]", StringComparison.OrdinalIgnoreCase));
+
                             string safeSelector = act.Idx.HasValue
                                 ? $"[data-ea-idx='{act.Idx.Value}']"
-                                : (!string.IsNullOrEmpty(rawId) ? $"[id='{rawId}']" : cleanSelector);
+                                : (isGenericButtonSelector
+                                    ? "modal-primary-advance-button"
+                                    : (!string.IsNullOrEmpty(rawId) ? $"[id='{rawId}']" : cleanSelector));
 
                             AddLog($"   👉 [{act.Action.ToUpper()}] {act.Reason} (Seletor: '{safeSelector}')");
                             try
                             {
                                 var targetLocator = (act.Idx.HasValue
                                     ? page.Locator($"[data-ea-idx='{act.Idx.Value}']")
-                                    : (!string.IsNullOrEmpty(rawId) ? page.Locator($"[id='{rawId}']") : page.Locator(cleanSelector))).First;
+                                    : (isGenericButtonSelector
+                                        ? GetEasyApplyModal(page).Locator("button:has-text('Avançar'), button:has-text('Avaliar'), button:has-text('Revisar'), button:has-text('Next'), button:has-text('Review'), button:has-text('Enviar candidatura'), button:has-text('Submit application'), button.artdeco-button--primary")
+                                        : (!string.IsNullOrEmpty(rawId) ? page.Locator($"[id='{rawId}']") : page.Locator(cleanSelector)))).First;
 
                                 if (act.Action == "fill")
                                 {
@@ -4730,8 +4818,9 @@ public class JobHunterService
             }
             catch { }
 
-            // CAMADA 3: Timeout esgotado - Salvar para revisão com Deep Link e seguir a fila
+            // CAMADA 3: Timeout esgotado - Salvar Caixa-Preta + Deep Link para revisão e seguir a fila
             AddLog("⏳ [TIMEOUT COPILOTO (60s)] Salvando vaga para revisão com Deep Link no banco...");
+            await SaveFailureBlackBoxAsync($"Timeout Copiloto (60s) na Etapa {step}", lastModalSnapshot, lastAiActions);
             AddLog("⏭️ Fechando modal e seguindo para a próxima vaga da fila sem travar seu lote.");
 
             try
@@ -4755,13 +4844,17 @@ public class JobHunterService
 
             try
             {
-                var dismissBtn = GetEasyApplyModal(page).Locator("button[aria-label*='Fechar'], button[aria-label*='Dismiss'], button[data-test-modal-close-btn]").First;
-                if (await dismissBtn.IsVisibleAsync())
+                var dismissBtn = page.Locator("[role='dialog'] button[aria-label*='Fechar'], [role='dialog'] button[aria-label*='Dismiss'], button[data-test-modal-close-btn]").First;
+                if (await dismissBtn.CountAsync() > 0 && await dismissBtn.IsVisibleAsync())
                 {
-                    await dismissBtn.ClickAsync();
-                    await Task.Delay(1000, ct);
-                    var discardConfirm = page.Locator("button:has-text('Descartar'), button:has-text('Discard')").First;
-                    if (await discardConfirm.IsVisibleAsync()) await discardConfirm.ClickAsync();
+                    await dismissBtn.ClickAsync(new() { Timeout = 3000 });
+                    await Task.Delay(1200, ct);
+                }
+                var discardConfirm = page.Locator("button:has-text('Descartar'), button:has-text('Discard'), button[data-control-name='discard_application_confirm_btn']").First;
+                if (await discardConfirm.CountAsync() > 0 && await discardConfirm.IsVisibleAsync())
+                {
+                    await discardConfirm.ClickAsync(new() { Timeout = 3000 });
+                    await Task.Delay(500, ct);
                 }
             }
             catch { }

@@ -34,6 +34,7 @@ generate_hybrid_cv_en.py
 # Runtime Logs, Recordings & Debug Screenshots
 wwwroot/logs/
 wwwroot/recordings/
+wwwroot/debug/
 wwwroot/audit_log.txt
 wwwroot/*_debug.png
 wwwroot/debug_*.png
