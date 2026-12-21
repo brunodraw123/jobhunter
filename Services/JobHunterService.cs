@@ -14,6 +14,7 @@ using Microsoft.Playwright;
 using JobHunterApp.Data;
 using JobHunterApp.Models;
 using JobHunterApp.Services.Filtering;
+using JobHunterApp.Services.Resume;
 
 namespace JobHunterApp.Services;
 
@@ -30,14 +31,6 @@ public record HuntOptions(
     int PageNumber = 1, // Página de busca do LinkedIn (1 = start=0, 2 = start=25, 3 = start=50, etc.)
 
     string? Label = null // Rótulo amigável para exibição nos logs da Fila de Pesquisa Geral
-);
-
-public record JobAnalysisResult(
-    string Language,       // "EN" or "PT"
-    string Stack,          // "DotNet_Backend", "DotNet_React", "DotNet_Angular"
-    string CvFileName,     // e.g. "Bruno_Nascimento_CV_Fullstack_NET_React_EN.docx"
-    int EnScore,
-    int PtScore
 );
 
 public record EasyApplyResult(
@@ -59,7 +52,9 @@ public class JobHunterService
     private readonly IServiceProvider _serviceProvider;
     private readonly DeepSeekService _deepSeekService;
     private readonly IJobFilterEngine _filterEngine;
+    private readonly IResumeSelector _resumeSelector;
     private static readonly IJobFilterEngine DefaultFilterEngine = new JobFilterEngine();
+    private static readonly IResumeSelector DefaultResumeSelector = new ResumeSelector();
     private readonly ConcurrentQueue<string> _logs = new();
     private const int MaxLogs = 160;
     private CancellationTokenSource? _cts;
@@ -71,12 +66,14 @@ public class JobHunterService
         IConfiguration config,
         IServiceProvider serviceProvider,
         DeepSeekService deepSeekService,
-        IJobFilterEngine filterEngine)
+        IJobFilterEngine filterEngine,
+        IResumeSelector resumeSelector)
     {
         _config = config;
         _serviceProvider = serviceProvider;
         _deepSeekService = deepSeekService;
         _filterEngine = filterEngine;
+        _resumeSelector = resumeSelector;
         CleanupOrphanPlaywrightProcesses();
         string recordingsDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "recordings");
         CleanTemporaryRecordings(recordingsDir);
@@ -427,235 +424,8 @@ public class JobHunterService
         return norm;
     }
 
-    private static int CountWordOccurrences(string source, string sub)
-    {
-        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(sub)) return 0;
-        int count = 0, n = 0;
-        while ((n = source.IndexOf(sub, n, StringComparison.OrdinalIgnoreCase)) != -1)
-        {
-            n += sub.Length;
-            count++;
-        }
-        return count;
-    }
-
-    public static JobAnalysisResult AnalyzeJob(string title, string desc, string company = "", string location = "")
-    {
-        string rawText = $"{title} {company} {location} {desc}".ToLowerInvariant();
-
-        // 0. Limpeza de poluição de interface do LinkedIn (UI em PT-BR não pode contaminar vagas em inglês)
-        string[] linkedInUiPhrases = {
-            "candidatura simplificada", "mais de 100 candidaturas", "menos de 10 candidaturas",
-            "para negócios", "minha rede", "conheça a equipe de contratação", "pessoas que você pode contatar",
-            "anunciante da vaga", "enviar mensagem", "sobre a empresa", "avançar", "voltar", "revisar",
-            "exibir mais", "nas últimas 24 horas", "avaliação de competências", "política de privacidade",
-            "ver currículo", "status da candidatura", "candidatura enviada", "há 1 dia", "há 2 dias",
-            "há 3 dias", "há 4 dias", "há 5 dias", "há 6 dias", "há 1 semana", "há 2 semanas", "há horas",
-            "promovida por quem está contratando", "ainda não há estatísticas", "avaliando candidaturas"
-        };
-
-        string cleanText = rawText;
-        foreach (var phrase in linkedInUiPhrases)
-        {
-            cleanText = cleanText.Replace(phrase, " ");
-        }
-
-        // Cortar seções de recomendações / vagas semelhantes se vazadas no container
-        string[] recommendedCutoffs = {
-            "vagas semelhantes", "similar jobs", "pessoas também viram", "people also viewed",
-            "explore mais vagas", "explore similar jobs", "mais vagas de", "more jobs from"
-        };
-        foreach (var cutoff in recommendedCutoffs)
-        {
-            int cutoffIdx = cleanText.IndexOf(cutoff, StringComparison.OrdinalIgnoreCase);
-            if (cutoffIdx != -1 && cutoffIdx > 80)
-            {
-                cleanText = cleanText.Substring(0, cutoffIdx);
-            }
-        }
-
-        // 1. Análise do Título da Vaga (Sinal mais forte e determinante da intenção do recrutador)
-        string titleNorm = title.ToLowerInvariant();
-        bool titleIsBackend = titleNorm.Contains("backend") || titleNorm.Contains("back-end") || titleNorm.Contains("back end");
-        bool titleIsReact = titleNorm.Contains("react") || titleNorm.Contains("next.js") || titleNorm.Contains("nextjs");
-        bool titleIsAngular = titleNorm.Contains("angular");
-        bool titleIsFullstack = titleNorm.Contains("fullstack") || titleNorm.Contains("full stack") || titleNorm.Contains("full-stack");
-
-        int angularWeight = 0;
-        int reactWeight = 0;
-        int frontendGenericWeight = 0;
-        int backendWeight = 0;
-
-        string[] angularKeys = { "angular", "angularjs", "ng-", "rxjs" };
-        string[] reactKeys = { "react", "reactjs", "react.js", "next.js", "nextjs", "redux" };
-        string[] frontendGenericKeys = { "frontend", "front-end", "front end", "fullstack", "full stack", "full-stack", "javascript", "typescript", "html5", "css", "material-ui", "material ui", "mui", "ui developer", "web developer", "front developer" };
-        string[] backendKeys = { "backend", "back-end", "back end", "c#", ".net", "dotnet", "csharp", "asp.net", "entity framework", "sql server", "sqlserver", "api", "rest api", "microserviços", "microservices" };
-
-        foreach (var k in angularKeys) { if (cleanText.Contains(k)) angularWeight += 4; }
-        foreach (var k in reactKeys) { if (cleanText.Contains(k)) reactWeight += 4; }
-        foreach (var k in frontendGenericKeys) { if (cleanText.Contains(k)) frontendGenericWeight += 1; }
-        foreach (var k in backendKeys) { if (cleanText.Contains(k)) backendWeight += 3; }
-
-        if (titleIsBackend) backendWeight += 10;
-        if (titleIsAngular) angularWeight += 10;
-        if (titleIsReact) reactWeight += 10;
-        if (titleIsFullstack) { reactWeight += 3; frontendGenericWeight += 3; }
-
-        string stack = "DotNet_Backend";
-        string baseCv = "Bruno_Nascimento_CV_NET_Backend.docx";
-
-        // Regra de Decisão Infalível:
-        if (titleIsBackend && !titleIsReact && !titleIsAngular)
-        {
-            // Vaga explicitamente Back-End no título: NUNCA enviar currículo Fullstack
-            stack = "DotNet_Backend";
-            baseCv = "Bruno_Nascimento_CV_NET_Backend.docx";
-        }
-        else if (angularWeight > reactWeight && angularWeight > 0 && (angularWeight > backendWeight || titleIsAngular))
-        {
-            stack = "DotNet_Angular";
-            baseCv = "Bruno_Nascimento_CV_Fullstack_NET_Angular.docx";
-        }
-        else if (titleIsFullstack)
-        {
-            // Vaga Full Stack no título: prefere Angular se exigido, senão React
-            if (angularWeight > reactWeight && angularWeight > 0)
-            {
-                stack = "DotNet_Angular";
-                baseCv = "Bruno_Nascimento_CV_Fullstack_NET_Angular.docx";
-            }
-            else
-            {
-                stack = "DotNet_React";
-                baseCv = "Bruno_Nascimento_CV_Fullstack_NET_React.docx";
-            }
-        }
-        else if (reactWeight > 0 && reactWeight > angularWeight && (reactWeight >= backendWeight || titleIsReact))
-        {
-            stack = "DotNet_React";
-            baseCv = "Bruno_Nascimento_CV_Fullstack_NET_React.docx";
-        }
-        else if (backendWeight >= (reactWeight + frontendGenericWeight))
-        {
-            stack = "DotNet_Backend";
-            baseCv = "Bruno_Nascimento_CV_NET_Backend.docx";
-        }
-        else if (reactWeight > 0 || frontendGenericWeight > backendWeight)
-        {
-            stack = "DotNet_React";
-            baseCv = "Bruno_Nascimento_CV_Fullstack_NET_React.docx";
-        }
-        else
-        {
-            stack = "DotNet_Backend";
-            baseCv = "Bruno_Nascimento_CV_NET_Backend.docx";
-        }
-
-        // 2. Detecção Linguística Precisa via Frequência e Sinais Internacionais
-        string[] enStopWords = { " the ", " and ", " with ", " for ", " you ", " our ", " that ", " this ", " from ", " have ", " will ", " your ", " are ", " we ", " is ", " in ", " to ", " of ", " on ", " as ", " about " };
-        int enWordCount = 0;
-        foreach (var sw in enStopWords)
-        {
-            enWordCount += CountWordOccurrences(cleanText, sw);
-        }
-
-        string[] ptStopWords = { " de ", " da ", " do ", " das ", " dos ", " em ", " para ", " com ", " que ", " não ", " uma ", " um ", " como ", " seus ", " sua ", " você ", " nosso ", " nossa ", " na ", " no " };
-        int ptWordCount = 0;
-        foreach (var sw in ptStopWords)
-        {
-            ptWordCount += CountWordOccurrences(cleanText, sw);
-        }
-
-        // Frases Corporativas em Inglês Definitivas (Aparecem EXCLUSIVAMENTE em anúncios em inglês)
-        string[] definitiveEnPhrases = {
-            "we are seeking", "we are looking for", "the ideal candidate", "candidate will have",
-            "candidate must have", "hands-on experience", "experience building", "experience maintaining",
-            "enterprise web applications", "bachelor's degree", "degree in computer science",
-            "remote (brazil)", "remote (latam)", "hybrid (brazil)", "proven experience",
-            "key responsibilities", "what you'll do", "what you will do", "about the role",
-            "about the job", "who you are", "must have", "nice to have", "responsibilities:",
-            "requirements:", "qualifications:", "years of experience", "working knowledge of",
-            "proficiency in", "strong understanding of", "ability to work", "fluent english",
-            "solid understanding", "track record", "fast-paced", "role overview", "job summary"
-        };
-        int definitiveEnMatches = 0;
-        foreach (var phrase in definitiveEnPhrases)
-        {
-            if (cleanText.Contains(phrase)) definitiveEnMatches++;
-        }
-
-        string[] enKeywords = {
-            "requirements", "responsibilities", "qualifications", "experience with",
-            "we are looking for", "about the role", "about the job", "must have", "must-have",
-            "nice to have", "nice-to-have", "software engineer", "developer", "remote",
-            "english", "benefits", "years of experience", "about you", "what you will do",
-            "key responsibilities", "perks", "full-time", "bachelor", "degree", "salary",
-            "team", "working with", "join our", "growth", "skills", "competencies", "plus",
-            "apply", "company", "culture", "minimum qualifications", "preferred qualifications",
-            "position", "contract", "hourly", "rate", "usd", "fhir", "gcp", "azure", "latin america",
-            "latin american", "latin-america"
-        };
-        int enKeywordScore = (definitiveEnMatches * 8);
-        foreach (var kw in enKeywords)
-        {
-            if (cleanText.Contains(kw)) enKeywordScore += 3;
-        }
-
-        string[] ptKeywords = {
-            "requisitos", "responsabilidades", "qualificações", "qualificacoes",
-            "experiência em", "experiência com", "experiencia em", "experiencia com",
-            "estamos buscando", "sobre a vaga", "habilidades", "diferencial", "diferenciais",
-            "desenvolvedor", "desenvolvedora", "benefícios", "beneficios", "atuação", "atuacao",
-            "contratação", "contratacao", "vale refeição", "vale transporte", "plano de saúde",
-            "nosso time", "faça parte", "conhecimento em", "atividades", "formação", "superior completo",
-            "regime clt", "regime pj"
-        };
-        int ptKeywordScore = 0;
-        foreach (var kw in ptKeywords)
-        {
-            if (cleanText.Contains(kw)) ptKeywordScore += 3;
-        }
-
-        // 3. Indicadores de Contratação Internacional e Empresas Globais (ex: Hyqoo / GeorgiaTEK / Turing / LATAM)
-        bool isInternationalContext =
-            cleanText.Contains("hyqoo") ||
-            cleanText.Contains("georgiatek") ||
-            cleanText.Contains("turing") ||
-            cleanText.Contains("bairesdev") ||
-            cleanText.Contains("crossover") ||
-            cleanText.Contains("epam") ||
-            cleanText.Contains("globant") ||
-            cleanText.Contains("encora") ||
-            cleanText.Contains("avenue code") ||
-            cleanText.Contains("wizeline") ||
-            cleanText.Contains("cognizant") ||
-            cleanText.Contains("infosys") ||
-            cleanText.Contains("américa latina") ||
-            cleanText.Contains("america latina") ||
-            cleanText.Contains("latin america") ||
-            cleanText.Contains("latam") ||
-            cleanText.Contains("remote (brazil)") ||
-            cleanText.Contains("remote (latam)") ||
-            cleanText.Contains("fluent english") ||
-            cleanText.Contains("advanced english") ||
-            cleanText.Contains("bilingual") ||
-            cleanText.Contains("usd") ||
-            cleanText.Contains("contractor") ||
-            cleanText.Contains("b2b");
-
-        int enTotalScore = (enWordCount * 2) + enKeywordScore + (isInternationalContext ? 20 : 0);
-        int ptTotalScore = (ptWordCount * 2) + ptKeywordScore;
-
-        bool isEnglish = enTotalScore > ptTotalScore 
-            || definitiveEnMatches >= 2 
-            || (definitiveEnMatches >= 1 && enWordCount >= 2)
-            || (isInternationalContext && ptKeywordScore <= 8);
-        string language = isEnglish ? "EN" : "PT";
-
-        string cvFileName = isEnglish ? baseCv.Replace(".docx", "_EN.docx") : baseCv;
-
-        return new JobAnalysisResult(language, stack, cvFileName, enTotalScore, ptTotalScore);
-    }
+    public static JobAnalysisResult AnalyzeJob(string title, string desc, string company = "", string location = "") =>
+        DefaultResumeSelector.AnalyzeJob(title, desc, company, location);
 
     private async Task ExecuteLiveHuntWorkflowAsync(HuntOptions options, CancellationToken ct)
     {
@@ -1387,7 +1157,7 @@ public class JobHunterService
             }
 
             // Filtro por Escopo (Nacional / Internacional)
-            var analysis = AnalyzeJob(job.Title, job.Desc, job.Company, job.Location);
+            var analysis = _resumeSelector.AnalyzeJob(job.Title, job.Desc, job.Company, job.Location);
             if (options.Scope == "National")
             {
                 if (analysis.Language == "EN" || job.Location.Contains("Worldwide", StringComparison.OrdinalIgnoreCase) || job.Location.Contains("United States", StringComparison.OrdinalIgnoreCase))
@@ -1454,8 +1224,8 @@ public class JobHunterService
             var fallbackJobs = GetVerifiedRealJobs(options.Platform)
                 .Where(j => !_filterEngine.IsSeniorOrIntern(j.Title) && _filterEngine.HasDotNetOrCSharp(j.Title, j.Desc) && !IsAlreadyProcessed(j) && !allCandidatePool.Any(c => c.Id == j.Id || c.Url == j.Url))
                 .Where(j => {
-                    if (options.Scope == "National") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language != "EN";
-                    if (options.Scope == "International") return AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language == "EN";
+                    if (options.Scope == "National") return _resumeSelector.AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language != "EN";
+                    if (options.Scope == "International") return _resumeSelector.AnalyzeJob(j.Title, j.Desc, j.Company, j.Location).Language == "EN";
                     return true;
                 });
             allCandidatePool.AddRange(fallbackJobs);
@@ -1490,7 +1260,7 @@ public class JobHunterService
             AddLog($"[LINK DIRETO] {job.Url}");
 
             // 1. Análise Linguística & Stack Inicial
-            var initialAnalysis = AnalyzeJob(job.Title, job.Desc, job.Company, job.Location);
+            var initialAnalysis = _resumeSelector.AnalyzeJob(job.Title, job.Desc, job.Company, job.Location);
             string detectedStack = initialAnalysis.Stack;
             string cvFileName = initialAnalysis.CvFileName;
             string detectedLang = initialAnalysis.Language;
@@ -2222,18 +1992,16 @@ public class JobHunterService
         try
         {
             await page.EvaluateAsync(@"() => {
-                const candidates = Array.from(document.querySelectorAll('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], div.artdeco-modal'))
+                const candidates = Array.from(document.querySelectorAll('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], div.artdeco-modal, [role=""dialog""]'))
                     .filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')) && (d.offsetWidth > 0 || d.offsetHeight > 0));
                 let modal = null;
                 for (const c of candidates) {
-                    if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload, [aria-label*=""candidatura"" i], [aria-label*=""apply"" i]')) {
-                        modal = c;
-                        break;
-                    }
-                    const txt = (c.innerText || '').toLowerCase();
-                    if (txt.includes('candidate-se') || txt.includes('apply') || txt.includes('revise sua candidatura') || txt.includes('perguntas')) {
-                        modal = c;
-                        break;
+                    if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload, [aria-label*=""candidatura"" i], [aria-label*=""apply"" i], select, input:not([type=""hidden""])')) {
+                        const txt = (c.innerText || '').toLowerCase();
+                        if (txt.includes('candidate-se') || txt.includes('apply') || txt.includes('revise sua candidatura') || txt.includes('perguntas') || txt.includes('avançar') || txt.includes('next') || txt.includes('enviar candidatura') || txt.includes('submit application') || c.querySelector('form, .jobs-easy-apply-content')) {
+                            modal = c;
+                            break;
+                        }
                     }
                 }
                 if (!modal && candidates.length > 0) modal = candidates[0];
@@ -2245,27 +2013,27 @@ public class JobHunterService
         }
         catch { }
 
-        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible").First;
-        if (await outletModal.CountAsync() > 0)
-        {
-            return outletModal;
-        }
-
         var tagged = page.Locator("[data-easy-apply-active-modal='true']:visible").First;
         if (await tagged.CountAsync() > 0)
         {
             return tagged;
         }
 
-        return page.Locator(".jobs-easy-apply-modal:visible, [data-test-modal-id='easy-apply-modal']:visible, div.artdeco-modal:visible").First;
+        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible").First;
+        if (await outletModal.CountAsync() > 0)
+        {
+            return outletModal;
+        }
+
+        return page.Locator(".jobs-easy-apply-modal:visible, [data-test-modal-id='easy-apply-modal']:visible, div.artdeco-modal:visible, [role='dialog']:visible").First;
     }
 
     private ILocator GetEasyApplyModal(IPage page)
     {
-        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible");
         var tagged = page.Locator("[data-easy-apply-active-modal='true']:visible");
-        var direct = page.Locator(".jobs-easy-apply-modal:visible, [data-test-modal-id='easy-apply-modal']:visible, div.artdeco-modal:visible");
-        return outletModal.Or(tagged).Or(direct).First;
+        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible");
+        var direct = page.Locator(".jobs-easy-apply-modal:visible, [data-test-modal-id='easy-apply-modal']:visible, div.artdeco-modal:visible, [role='dialog']:visible");
+        return tagged.Or(outletModal).Or(direct).First;
     }
 
     private static async Task<string> GetModalFingerprintAsync(IPage page)
@@ -2467,7 +2235,7 @@ public class JobHunterService
         }
 
         // Análise linguística em tempo real com todo o texto do anúncio oficial
-        var liveAnalysis = AnalyzeJob(job.Title, liveDescription, job.Company, job.Location);
+        var liveAnalysis = _resumeSelector.AnalyzeJob(job.Title, liveDescription, job.Company, job.Location);
         string cvFileName = liveAnalysis.CvFileName;
         string cvFullPath = Path.Combine(cvDir, cvFileName);
         string detectedStack = liveAnalysis.Stack;
@@ -2624,7 +2392,7 @@ public class JobHunterService
         AddLog("📋 Modal de Candidatura Simplificada detectado com sucesso!");
 
         // 4. Loop de até 8 etapas no formulário
-        for (int step = 1; step <= 8; step++)
+        for (int step = 1; step <= 15; step++)
         {
             ct.ThrowIfCancellationRequested();
 
@@ -3162,8 +2930,29 @@ public class JobHunterService
                             continue;
                         }
 
+                        const isDiversityOrAccommodation =
+                            q.includes('type of disabilit') || q.includes('tipo de deficienc') ||
+                            q.includes('accommod') || q.includes('accomod') || q.includes('acomod') ||
+                            q.includes('accessibility') || q.includes('acessibilidade') ||
+                            q.includes('self declare') || q.includes('autodeclar') || q.includes('lgbt') ||
+                            q.includes('gender') || q.includes('genero') || q.includes('race') || q.includes('raca') ||
+                            q.includes('ethnicity') || q.includes('etnia') || q.includes('veteran') ||
+                            q.includes('answers below are optional') || q.includes('respostas abaixo sao opcionais');
+
                         let chosen = null;
-                        if (isMonthSelect) {
+                        if (isDiversityOrAccommodation) {
+                            const safeOpt = validOptions.find(o => /prefer not|prefiro nao|prefiro não|not applicable|nao se aplica|não se aplica|none|nenhum|nao tenho|não tenho|don'?t (need|require)|do not (need|require)|nao preciso|não preciso|nao necessito|não necessito|not needed|sem necessidade|\b(no|nao|não)\b/i.test(o));
+                            if (safeOpt) {
+                                chosen = safeOpt;
+                            } else {
+                                // Nunca chutar opção de deficiência/acomodação (ex: 'Image descriptions') caso não haja opção negativa/neutra
+                                continue;
+                            }
+                        }
+
+                        if (chosen) {
+                            // Já escolhido com segurança acima
+                        } else if (isMonthSelect) {
                             const isEndDate = q.includes(' to ') || q.startsWith('to ') || q.includes('termino') || q.includes('fim') || q.includes('end date');
                             chosen = isEndDate
                                 ? (validOptions.find(o => /^(julho|july|julio|dezembro|december)$/i.test(o)) || validOptions[validOptions.length - 1])
@@ -3190,9 +2979,16 @@ public class JobHunterService
                                      || validOptions.find(o => /avanc|advanced|fluent/i.test(o)) 
                                      || validOptions.find(o => !/native|bilingual|ninguno|none/i.test(o)) 
                                      || validOptions[0];
-                        } else if (validOptions.some(o => /yes|sim|si/i.test(o))) {
-                            const isNo = q.includes('visto') || q.includes('patrocinio') || q.includes('sponsor') || q.includes('visa') || q.includes('deficiencia') || q.includes('crime') || q.includes('disability') || q.includes('require sponsorship') || q.includes('kubernetes') || q.includes('k8s');
-                            chosen = isNo ? validOptions.find(o => /no|nao/i.test(o)) : validOptions.find(o => /yes|sim|si/i.test(o));
+                        } else if (validOptions.some(o => /\b(yes|sim|si)\b/i.test(o))) {
+                            const isNo = q.includes('visto') || q.includes('patrocinio') || q.includes('sponsor') || q.includes('visa')
+                                || q.includes('deficienc') || q.includes('disabilit') || q.includes('discapacidad') || q.includes('pcd')
+                                || q.includes('accommodat') || q.includes('acomodac') || q.includes('relative') || q.includes('parente')
+                                || q.includes('former employee') || q.includes('ja trabalhou') || q.includes('lgbt')
+                                || q.includes('crime') || q.includes('require sponsorship') || q.includes('kubernetes') || q.includes('k8s')
+                                || q.includes('optional') || q.includes('opcional');
+                            chosen = isNo
+                                ? (validOptions.find(o => /\b(no|nao|não)\b/i.test(o)) || validOptions.find(o => /prefer not|prefiro/i.test(o)))
+                                : validOptions.find(o => /\b(yes|sim|si)\b/i.test(o));
                         }
 
                         if (!chosen) chosen = validOptions[0];
@@ -3270,6 +3066,8 @@ public class JobHunterService
                             if (!curVal) fillVal = cfg.city || '';
                         } else if (q.includes('disponib') || q.includes('horario') || q.includes('huso') || q.includes('incorporac')) {
                             fillVal = 'Inmediata';
+                        } else if (q.includes('company where you work') || q.includes('nome da empresa') || q.includes('current company') || q.includes('empresa atual') || q.includes('employer')) {
+                            if (!curVal) fillVal = cfg.currentCompany || 'N/A';
                         } else if (((q.includes('referencia') || q.includes('indicacao') || q.includes('indicado') || q.includes('quem indicou') || q.includes('referred')) && !q.includes('preferencial'))) {
                             if (!curVal && isReq) fillVal = 'N/A';
                         } else if (!curVal && isReq) {
@@ -3298,7 +3096,11 @@ public class JobHunterService
                     const fieldsets = Array.from(container.querySelectorAll('fieldset, [role=""radiogroup""]'));
                     for (const fs of fieldsets) {
                         const q = norm(fs.innerText || '');
-                        const isNo = q.includes('visto') || q.includes('patrocinio') || q.includes('sponsor') || q.includes('visa') || q.includes('deficiencia') || q.includes('crime') || q.includes('require sponsorship') || q.includes('disability') || q.includes('kubernetes') || q.includes('k8s');
+                        const isNo = q.includes('visto') || q.includes('patrocinio') || q.includes('sponsor') || q.includes('visa')
+                            || q.includes('deficienc') || q.includes('disabilit') || q.includes('discapacidad') || q.includes('pcd')
+                            || q.includes('accommodat') || q.includes('acomodac') || q.includes('relative') || q.includes('parente')
+                            || q.includes('former employee') || q.includes('ja trabalhou') || q.includes('lgbt')
+                            || q.includes('crime') || q.includes('require sponsorship') || q.includes('kubernetes') || q.includes('k8s');
                         const targetVal = isNo ? 'no' : 'yes';
 
                         const radios = Array.from(fs.querySelectorAll('input[type=""radio""], label'));
@@ -3328,13 +3130,64 @@ public class JobHunterService
                         }
                     }
 
+                    // 4. CHECKBOXES DE CONSENTIMENTO / TERMOS (LGPD, GDPR, Privacy, Terms - suporta input nativo e ARIA role='checkbox')
+                    const checkboxes = Array.from(container.querySelectorAll('input[type=""checkbox""], [role=""checkbox""]')).filter(cb => {
+                        if (cb.disabled || cb.checked || cb.getAttribute('aria-checked') === 'true') return false;
+                        if (cb.closest('#msg-overlay, .msg-overlay-list-bubble, .global-footer')) return false;
+                        return true;
+                    });
+                    for (const cb of checkboxes) {
+                        let cbLabelTxt = cb.getAttribute('aria-label') || '';
+                        if (cb.id) {
+                            try {
+                                const l = document.querySelector(`label[for='${CSS.escape(cb.id)}']`) || cb.closest('label');
+                                if (l) cbLabelTxt += ' ' + l.innerText;
+                            } catch(e){}
+                        }
+                        const cbContainer = cb.closest('.jobs-easy-apply-form-section__grouping, .fb-dash-form-element, fieldset, label, div') || cb.parentElement;
+                        if (cbContainer) cbLabelTxt += ' ' + cbContainer.innerText;
+                        const cq = norm(cbLabelTxt);
+
+                        const isCurrentWorkOrFollow = cq.includes('currently work here') || cq.includes('trabalho atualmente') || cq.includes('seguir ') || cq.includes('follow ');
+                        if (isCurrentWorkOrFollow) continue;
+
+                        const isConsentOrRequired = cb.hasAttribute('required') || cb.getAttribute('aria-required') === 'true'
+                            || (cbContainer && (cbContainer.innerText || '').includes('*'))
+                            || cq.includes('consent') || cq.includes('consentimento') || cq.includes('privacy') || cq.includes('privacidade')
+                            || cq.includes('terms') || cq.includes('termos') || cq.includes('agree') || cq.includes('concordo')
+                            || cq.includes('declare') || cq.includes('declaro') || cq.includes('lgpd') || cq.includes('gdpr')
+                            || cq.includes('data protection') || cq.includes('processing') || cq.includes('processados') || cq.includes('tratamento de dados')
+                            || cq.includes('acknowledge') || cq.includes('li e aceito') || cq.includes('autorizo')
+                            || cq.includes('armazenados') || cq.includes('recrutamento');
+
+                        if (isConsentOrRequired) {
+                            cb.scrollIntoView({ block: 'center' });
+                            if (cb.tagName.toLowerCase() === 'input') {
+                                const lbl = cb.id ? document.querySelector(`label[for='${CSS.escape(cb.id)}']`) : cb.closest('label');
+                                if (lbl) lbl.click();
+                                if (!cb.checked) {
+                                    cb.click();
+                                    cb.checked = true;
+                                    cb.dispatchEvent(new Event('input', { bubbles: true }));
+                                    cb.dispatchEvent(new Event('change', { bubbles: true }));
+                                }
+                            } else {
+                                cb.click();
+                            }
+                            details.push(`Checkbox '${cq.substring(0, 30)}' -> 'CHECKED'`);
+                        }
+                    }
+
                     return { success: true, count: details.length, details: details };
                 }", new
                 {
                     linkedin = profile.DadosPessoais.LinkedIn,
                     phone = profile.DadosPessoais.Telefone,
                     salaryClt = profile.Expectativas.PretensaoSalarialCLT,
-                    city = profile.DadosPessoais.Cidade
+                    city = profile.DadosPessoais.Cidade,
+                    currentCompany = !string.IsNullOrWhiteSpace(profile.HistoricoProfissional.EmpresaAtual)
+                        ? profile.HistoricoProfissional.EmpresaAtual
+                        : profile.HistoricoProfissional.EmpresaAnterior
                 });
 
                 if (domFillResult.TryGetProperty("details", out var dArray) && dArray.GetArrayLength() > 0)
@@ -3605,7 +3458,7 @@ public class JobHunterService
                     // Respostas Negativas Específicas (Visto, patrocínio, deficiência, antecedentes criminais, kubernetes sem experiência)
                     bool shouldBeNo = groupText.Contains("visto") || groupText.Contains("patrocinio") || 
                                       groupText.Contains("sponsor") || groupText.Contains("sponsorship") || groupText.Contains("visa") ||
-                                      groupText.Contains("deficiencia") || groupText.Contains("disability") || groupText.Contains("discapacidad") ||
+                                      groupText.Contains("deficienc") || groupText.Contains("disabilit") || groupText.Contains("discapacidad") || groupText.Contains("pcd") || groupText.Contains("accommodat") || groupText.Contains("relative") || groupText.Contains("parente") ||
                                       groupText.Contains("crime") || groupText.Contains("criminal") || groupText.Contains("delito") ||
                                       groupText.Contains("conden") || groupText.Contains("kubernetes") || groupText.Contains("k8s");
 
@@ -3791,7 +3644,7 @@ public class JobHunterService
                     // 5. Sim / Não
                     else if (validOptions.Any(o => o.Equals("Yes", StringComparison.OrdinalIgnoreCase) || o.Equals("Sim", StringComparison.OrdinalIgnoreCase)))
                     {
-                        bool isNoQuestion = selQuestion.Contains("visto") || selQuestion.Contains("patrocinio") || selQuestion.Contains("sponsor") || selQuestion.Contains("visa") || selQuestion.Contains("deficiencia") || selQuestion.Contains("crime") || selQuestion.Contains("kubernetes") || selQuestion.Contains("k8s");
+                        bool isNoQuestion = selQuestion.Contains("visto") || selQuestion.Contains("patrocinio") || selQuestion.Contains("sponsor") || selQuestion.Contains("visa") || selQuestion.Contains("deficienc") || selQuestion.Contains("disabilit") || selQuestion.Contains("pcd") || selQuestion.Contains("accommodat") || selQuestion.Contains("relative") || selQuestion.Contains("parente") || selQuestion.Contains("lgbt") || selQuestion.Contains("crime") || selQuestion.Contains("kubernetes") || selQuestion.Contains("k8s");
                         selectedOption = isNoQuestion 
                             ? validOptions.FirstOrDefault(o => o.Equals("No", StringComparison.OrdinalIgnoreCase) || o.Equals("Não", StringComparison.OrdinalIgnoreCase) || o.Equals("Nao", StringComparison.OrdinalIgnoreCase))
                             : validOptions.FirstOrDefault(o => o.Equals("Yes", StringComparison.OrdinalIgnoreCase) || o.Equals("Sim", StringComparison.OrdinalIgnoreCase) || o.Equals("Sí", StringComparison.OrdinalIgnoreCase) || o.Equals("Si", StringComparison.OrdinalIgnoreCase));
@@ -4057,9 +3910,11 @@ public class JobHunterService
             {
                 var btnResult = await page.EvaluateAsync<JsonElement>(@"() => {
                     const getModal = () => {
+                        const tagged = document.querySelector('[data-easy-apply-active-modal=""true""]');
+                        if (tagged && (tagged.offsetWidth > 0 || tagged.offsetHeight > 0)) return tagged;
                         const outlet = document.querySelector('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]');
-                        if (outlet) return outlet;
-                        const candidates = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')));
+                        if (outlet && (outlet.offsetWidth > 0 || outlet.offsetHeight > 0)) return outlet;
+                        const candidates = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')) && (d.offsetWidth > 0 || d.offsetHeight > 0));
                         for (const c of candidates) {
                             if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload')) return c;
                             const txt = (c.innerText || '').toLowerCase();
@@ -5502,7 +5357,7 @@ public class JobHunterService
         }
 
         // 2. Análise do Perfil da Vaga, Stack e CV Recomendado
-        var analysis = AnalyzeJob(job.Title, liveDescription, job.Company, job.Location);
+        var analysis = _resumeSelector.AnalyzeJob(job.Title, liveDescription, job.Company, job.Location);
         string cvFileName = analysis.CvFileName;
         string detectedStack = analysis.Stack;
         string detectedLang = analysis.Language;

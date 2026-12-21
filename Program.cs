@@ -10,6 +10,7 @@ using JobHunterApp.Data;
 using JobHunterApp.Models;
 using JobHunterApp.Services;
 using JobHunterApp.Services.Filtering;
+using JobHunterApp.Services.Resume;
 
 // MODO DEDICADO: Assistente Visual de Autenticação do Indeed na Área de Trabalho
 if (args.Contains("--login-indeed"))
@@ -116,8 +117,9 @@ builder.Services.AddDbContext<JobHunterDbContext>(options =>
 // Registrar servico de IA DeepSeek
 builder.Services.AddHttpClient<DeepSeekService>();
 
-// Registrar motor puro de filtros de vagas (SOLID / DIP)
+// Registrar motor puro de filtros de vagas e seletor de currículos (SOLID / DIP)
 builder.Services.AddSingleton<IJobFilterEngine, JobFilterEngine>();
+builder.Services.AddSingleton<IResumeSelector, ResumeSelector>();
 
 // Registrar servico de automacao como Singleton
 builder.Services.AddSingleton<JobHunterService>();
@@ -134,12 +136,20 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-// Habilitar CORS
+// Habilitar CORS restrito às origens configuradas (padrão local seguro)
+var allowedCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+if (allowedCorsOrigins == null || allowedCorsOrigins.Length == 0)
+{
+    allowedCorsOrigins = new[] { "http://localhost:5000", "http://127.0.0.1:5000" };
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+        policy.WithOrigins(allowedCorsOrigins)
+              .AllowAnyHeader()
+              .AllowAnyMethod();
     });
 });
 

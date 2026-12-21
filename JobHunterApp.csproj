@@ -4,7 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DefaultItemExcludes>$(DefaultItemExcludes);JobHunterApp.Tests\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);JobHunterApp.Tests\**;wwwroot\logs\**;wwwroot\debug\**;wwwroot\step_*.png;wwwroot\*_debug.png</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

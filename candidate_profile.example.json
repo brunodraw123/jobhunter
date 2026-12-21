@@ -31,5 +31,25 @@
     "PossuiDeficiencia": "Não",
     "NivelIngles": "Intermediário",
     "FormacaoAcademica": "Engenharia de Software (Bacharelado)"
+  },
+  "SobreMim": "Resumo profissional em português sobre sua experiência em .NET, C#, APIs REST, React/Angular e bancos relacionais.",
+  "SobreMimEN": "Professional summary in English highlighting your .NET, C#, REST APIs, React/Angular, and SQL experience.",
+  "ResumoCurto": "Desenvolvedor Full Stack .NET / C# / React / Angular com foco em APIs REST e sistemas corporativos.",
+  "HistoricoProfissional": {
+    "EmpresaAtual": "Empresa Atual",
+    "CargoAtual": "Desenvolvedor de Software",
+    "PeriodoAtual": "2024 - Atual",
+    "LocalizacaoAtual": "Remoto",
+    "AtividadesAtual": "Desenvolvimento de APIs REST em .NET, front-end em React/Angular e SQL Server.",
+    "EmpresaAnterior": "Empresa Anterior",
+    "CargoAnterior": "Desenvolvedor Full Stack",
+    "PeriodoAnterior": "2022 - 2024",
+    "LocalizacaoAnterior": "Híbrido",
+    "AtividadesAnterior": "Manutenção e evolução de sistemas web corporativos."
+  },
+  "Educacao": {
+    "Faculdade": "Sua Universidade",
+    "CursoSuperior": "Bacharelado em Engenharia de Software",
+    "PeriodoSuperior": "2021 - 2025"
   }
 }

@@ -52,6 +52,13 @@ Crie ou edite `appsettings.Development.json` na raiz do projeto (ignorado pelo G
       "Microsoft.AspNetCore": "Warning"
     }
   },
+  "JobHunter": {
+    "Resumes": {
+      "Backend": "Seu_CV_NET_Backend.docx",
+      "FullstackReact": "Seu_CV_Fullstack_NET_React.docx",
+      "FullstackAngular": "Seu_CV_Fullstack_NET_Angular.docx"
+    }
+  },
   "DeepSeek": {
     "ApiKey": "sua-chave-deepseek-aqui",
     "BaseUrl": "https://api.deepseek.com",
@@ -60,7 +67,7 @@ Crie ou edite `appsettings.Development.json` na raiz do projeto (ignorado pelo G
 }
 ```
 
-> **Diretório de currículos:** em `appsettings.json`, `JobHunter:CvDirectory` vem como `null` para resolver automaticamente para `<raiz-do-projeto>/CVs`. Crie a pasta `CVs/` e coloque seus arquivos `.docx`/`.pdf` lá.
+> **Diretório de currículos e CORS:** em `appsettings.json`, `JobHunter:CvDirectory` vem como `null` (resolvendo automaticamente para `<raiz-do-projeto>/CVs`), `JobHunter:Resumes` define os nomes padrão dos arquivos `.docx` (sobrescritos no `appsettings.Development.json` local) e `Cors:AllowedOrigins` restringe a API às origens locais (`http://localhost:5000` e `http://127.0.0.1:5000`).
 
 ---
 

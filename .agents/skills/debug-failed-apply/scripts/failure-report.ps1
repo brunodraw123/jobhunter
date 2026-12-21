@@ -37,7 +37,7 @@ SELECT TOP (@Top)
     LEFT(ISNULL(Notes, ''), 120) AS Notes,
     CreatedAt
 FROM JobApplications
-WHERE Status = N'Requer Revisão'
+WHERE Status LIKE N'Requer Revis%'
 ORDER BY Id DESC
 "@
 
