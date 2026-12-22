@@ -1,14 +1,18 @@
 using System;
+using System.ClientModel;
 using System.IO;
 using System.Linq;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using OpenAI;
 using JobHunterApp.Data;
 using JobHunterApp.Models;
 using JobHunterApp.Services;
+using JobHunterApp.Services.AI;
 using JobHunterApp.Services.Filtering;
 using JobHunterApp.Services.Resume;
 
@@ -114,8 +118,32 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 builder.Services.AddDbContext<JobHunterDbContext>(options =>
     options.UseSqlServer(connectionString));
 
-// Registrar servico de IA DeepSeek
-builder.Services.AddHttpClient<DeepSeekService>();
+// Registrar Memória de Respostas (Answer Memory) e motor de IA via Microsoft.Extensions.AI (IChatClient na nuvem)
+builder.Services.AddSingleton<IAnswerMemoryService, AnswerMemoryService>();
+builder.Services.AddSingleton<IAiFormAssistant>(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    string apiKey = config["Ai:ApiKey"] ?? config["DeepSeek:ApiKey"] ?? "";
+    string baseUrl = config["Ai:BaseUrl"] ?? config["DeepSeek:BaseUrl"] ?? "https://api.deepseek.com";
+    string model = config["Ai:Model"] ?? config["DeepSeek:Model"] ?? "deepseek-chat";
+    string provider = config["Ai:Provider"] ?? "DeepSeek";
+
+    if (string.IsNullOrWhiteSpace(apiKey))
+    {
+        return new AiFormAssistant(null, provider, model);
+    }
+
+    var openAiOptions = new OpenAIClientOptions
+    {
+        Endpoint = new Uri(baseUrl.TrimEnd('/'))
+    };
+
+    IChatClient chatClient = new OpenAIClient(new ApiKeyCredential(apiKey), openAiOptions)
+        .GetChatClient(model)
+        .AsIChatClient();
+
+    return new AiFormAssistant(chatClient, provider, model);
+});
 
 // Registrar motor puro de filtros de vagas e seletor de currículos (SOLID / DIP)
 builder.Services.AddSingleton<IJobFilterEngine, JobFilterEngine>();
@@ -215,6 +243,30 @@ app.MapGet("/api/hunt/status", (JobHunterService service) =>
         isRunning = service.IsRunning,
         logs = service.GetRecentLogs()
     });
+});
+
+// 4.1 Status do motor Microsoft.Extensions.AI e Memória de Respostas (Answer Memory)
+app.MapGet("/api/ai/status", (IAiFormAssistant aiAssistant) =>
+{
+    return Results.Ok(new
+    {
+        configured = aiAssistant.IsConfigured,
+        provider = aiAssistant.ProviderName,
+        model = aiAssistant.ModelName,
+        engine = "Microsoft.Extensions.AI (IChatClient)"
+    });
+});
+
+app.MapGet("/api/ai/memory", async (IAnswerMemoryService memoryService, CancellationToken ct) =>
+{
+    var items = await memoryService.GetAllAsync(ct);
+    return Results.Ok(items);
+});
+
+app.MapDelete("/api/ai/memory/{id:int}", async (int id, IAnswerMemoryService memoryService, CancellationToken ct) =>
+{
+    bool deleted = await memoryService.DeleteAsync(id, ct);
+    return deleted ? Results.Ok(new { message = "Resposta removida da memória." }) : Results.NotFound();
 });
 
 // 5. Listar os curriculos reais gerados na pasta do usuario
@@ -509,7 +561,8 @@ app.MapGet("/api/docs/manifest", () =>
         new { id = "dev-arquitetura", audience = "dev", group = "Arquitetura", title = "Arquitetura, Fluxos e Banco", description = "Diagramas Mermaid, pipeline de scraping/triagem, modelos e schema SQL Server.", path = "docs/dev/arquitetura.md", icon = "fa-project-diagram" },
         new { id = "dev-roadmap", audience = "dev", group = "Evolução", title = "Roadmap: SOLID, Clean Code & IA", description = "Registro de dívida técnica e plano estruturado de refatoração e evolução futura.", path = "docs/dev/roadmap-evolucao.md", icon = "fa-road" },
         new { id = "dev-adr-001", audience = "dev", group = "Decisões (ADRs)", title = "ADR 001 — Playwright e Sessões", description = "Por que automação via Playwright com StorageState e suporte ao layout SDUI.", path = "docs/dev/adr/001-automacao-playwright-sessao.md", icon = "fa-balance-scale" },
-        new { id = "dev-adr-002", audience = "dev", group = "Decisões (ADRs)", title = "ADR 002 — Triagem Híbrida (Regras + LLM)", description = "Por que combinar regras determinísticas em C# com IA apenas onde agrega valor.", path = "docs/dev/adr/002-triagem-hibrida-regras-e-llm.md", icon = "fa-brain" }
+        new { id = "dev-adr-002", audience = "dev", group = "Decisões (ADRs)", title = "ADR 002 — Triagem Híbrida (Regras + LLM)", description = "Por que combinar regras determinísticas em C# com IA apenas onde agrega valor.", path = "docs/dev/adr/002-triagem-hibrida-regras-e-llm.md", icon = "fa-brain" },
+        new { id = "dev-adr-003", audience = "dev", group = "Decisões (ADRs)", title = "ADR 003 — Microsoft.Extensions.AI e AI-First", description = "Migração para IChatClient na nuvem, lote JSON AI-First por etapa e Memória de Respostas (LearnedAnswers).", path = "docs/dev/adr/003-microsoft-extensions-ai-e-motor-ai-first.md", icon = "fa-microchip" }
     };
 
     var enriched = catalog.Select((dynamic item) =>
@@ -634,6 +687,21 @@ using (var scope = app.Services.CreateScope())
                     Title NVARCHAR(255) NOT NULL,
                     SearchUrl NVARCHAR(MAX) NOT NULL,
                     Description NVARCHAR(500) NULL,
+                    CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                );
+            END
+
+            IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'LearnedAnswers')
+            BEGIN
+                CREATE TABLE LearnedAnswers (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    NormalizedQuestion NVARCHAR(400) NOT NULL UNIQUE,
+                    OriginalQuestion NVARCHAR(500) NOT NULL,
+                    FieldType NVARCHAR(50) NOT NULL DEFAULT 'text',
+                    Answer NVARCHAR(1000) NOT NULL,
+                    Source NVARCHAR(50) NOT NULL DEFAULT 'AI',
+                    HitCount INT NOT NULL DEFAULT 1,
+                    LastUsedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
                     CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
                 );
             END

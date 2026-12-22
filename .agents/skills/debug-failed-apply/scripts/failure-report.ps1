@@ -93,7 +93,7 @@ Write-Output ""
 Write-Output "==================== ULTIMOS EVENTOS DE FALHA/AUTO-HEALING NO execution.log ===================="
 $logPath = Join-Path (Get-Location) "wwwroot\logs\execution.log"
 if (Test-Path $logPath) {
-    Get-Content $logPath -Tail 200 | Select-String -Pattern "DEEPSEEK AUTO-HEALING|CAIXA-PRETA|TIMEOUT COPILOTO|Botão de Candidatura Simplificada|Requer Revisão|\[ETAPA " | Select-Object -Last 25 | ForEach-Object { $_.Line }
+    Get-Content $logPath -Tail 200 | Select-String -Pattern "DEEPSEEK AUTO-HEALING|AI AUTO-HEALING|AI-FIRST|MEMÓRIA 0ms|CAIXA-PRETA|TIMEOUT COPILOTO|Botão de Candidatura Simplificada|Requer Revisão|\[ETAPA " | Select-Object -Last 25 | ForEach-Object { $_.Line }
 } else {
     Write-Output "(execution.log não encontrado)"
 }

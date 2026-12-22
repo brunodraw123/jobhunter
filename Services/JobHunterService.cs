@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using JobHunterApp.Data;
 using JobHunterApp.Models;
+using JobHunterApp.Services.AI;
 using JobHunterApp.Services.Filtering;
 using JobHunterApp.Services.Resume;
 
@@ -50,7 +51,8 @@ public class JobHunterService
 {
     private readonly IConfiguration _config;
     private readonly IServiceProvider _serviceProvider;
-    private readonly DeepSeekService _deepSeekService;
+    private readonly IAiFormAssistant _aiFormAssistant;
+    private readonly IAnswerMemoryService _answerMemory;
     private readonly IJobFilterEngine _filterEngine;
     private readonly IResumeSelector _resumeSelector;
     private static readonly IJobFilterEngine DefaultFilterEngine = new JobFilterEngine();
@@ -65,13 +67,15 @@ public class JobHunterService
     public JobHunterService(
         IConfiguration config,
         IServiceProvider serviceProvider,
-        DeepSeekService deepSeekService,
+        IAiFormAssistant aiFormAssistant,
+        IAnswerMemoryService answerMemory,
         IJobFilterEngine filterEngine,
         IResumeSelector resumeSelector)
     {
         _config = config;
         _serviceProvider = serviceProvider;
-        _deepSeekService = deepSeekService;
+        _aiFormAssistant = aiFormAssistant;
+        _answerMemory = answerMemory;
         _filterEngine = filterEngine;
         _resumeSelector = resumeSelector;
         CleanupOrphanPlaywrightProcesses();
@@ -79,9 +83,9 @@ public class JobHunterService
         CleanTemporaryRecordings(recordingsDir);
         LoadCandidateProfile();
         AddLog("JobHunterService v2.0 inicializado com perfil persistente e submissão Easy Apply.");
-        if (_deepSeekService.IsConfigured)
+        if (_aiFormAssistant.IsConfigured)
         {
-            AddLog("🧠 [DEEPSEEK IA] Motor de inteligência artificial DeepSeek configurado e pronto para resolução de formulários!");
+            AddLog($"🧠 [MICROSOFT.EXTENSIONS.AI] Motor {_aiFormAssistant.ProviderName} ({_aiFormAssistant.ModelName}) configurado com modo AI-First + Memória de Respostas!");
         }
     }
 
@@ -1987,24 +1991,106 @@ public class JobHunterService
         catch { }
     }
 
+    private async Task RecordDomDriftAsync(IPage page, string area, string detail, CancellationToken ct)
+    {
+        AddLog($"🚨 [DOM DRIFT DETECTADO - {area}] {detail}");
+        try
+        {
+            string driftDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "debug", "dom-drift");
+            Directory.CreateDirectory(driftDir);
+
+            string domSummary = await page.EvaluateAsync<string>(@"() => {
+                const dialogs = document.querySelectorAll('[role=""dialog""], dialog[open], [aria-modal=""true""], .artdeco-modal').length;
+                const buttons = Array.from(document.querySelectorAll('button')).slice(0, 20).map(b => (b.innerText || '').trim()).filter(Boolean);
+                const radios = document.querySelectorAll('input[type=""radio""], [role=""radio""]').length;
+                const fileInputs = document.querySelectorAll('input[type=""file""]').length;
+                return JSON.stringify({
+                    url: window.location.href,
+                    title: document.title,
+                    dialogs,
+                    radios,
+                    fileInputs,
+                    sampleButtons: buttons,
+                    textSnippet: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().substring(0, 1200)
+                });
+            }");
+
+            object parsed = domSummary;
+            try { parsed = JsonSerializer.Deserialize<JsonElement>(domSummary); } catch { }
+
+            string payload = JsonSerializer.Serialize(new
+            {
+                capturedAtUtc = DateTime.UtcNow,
+                area,
+                detail,
+                dom = parsed
+            }, new JsonSerializerOptions { WriteIndented = true });
+
+            string fileName = $"{area}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.json";
+            await File.WriteAllTextAsync(Path.Combine(driftDir, fileName), payload, ct);
+            AddLog($"📦 [DOM DRIFT] Snapshot gravado em wwwroot/debug/dom-drift/{fileName}");
+        }
+        catch { }
+    }
+
     private async Task<ILocator> EnsureAndGetEasyApplyModalAsync(IPage page)
     {
         try
         {
             await page.EvaluateAsync(@"() => {
-                const candidates = Array.from(document.querySelectorAll('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], div.artdeco-modal, [role=""dialog""]'))
-                    .filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')) && (d.offsetWidth > 0 || d.offsetHeight > 0));
+                const isExcludedOverlay = (el) => !el || !!el.closest('#msg-overlay, .msg-overlay-list-bubble') || (el.id && el.id.includes('msg-overlay'));
+                const isVisible = (el) => !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
+                const isGlobalPageChrome = (el) => {
+                    if (!el || el === document.body || el === document.documentElement) return true;
+                    if (el.querySelector('header.global-nav, #global-nav')) return true;
+                    const txt = (el.innerText || '').toLowerCase();
+                    return txt.includes('pular para pesquisa') || txt.includes('skip to search');
+                };
+
+                // Tier 1 & 2: Seletores clássicos, HTML5 <dialog>, aria-modal e [role='dialog']
+                const candidates = Array.from(document.querySelectorAll('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], dialog[open], [aria-modal=""true""], div.artdeco-modal, [role=""dialog""]'))
+                    .filter(d => !isExcludedOverlay(d) && isVisible(d) && !isGlobalPageChrome(d));
+
                 let modal = null;
                 for (const c of candidates) {
-                    if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload, [aria-label*=""candidatura"" i], [aria-label*=""apply"" i], select, input:not([type=""hidden""])')) {
-                        const txt = (c.innerText || '').toLowerCase();
-                        if (txt.includes('candidate-se') || txt.includes('apply') || txt.includes('revise sua candidatura') || txt.includes('perguntas') || txt.includes('avançar') || txt.includes('next') || txt.includes('enviar candidatura') || txt.includes('submit application') || c.querySelector('form, .jobs-easy-apply-content')) {
-                            modal = c;
-                            break;
-                        }
+                    const txt = (c.innerText || '').toLowerCase();
+                    if (txt.includes('candidate-se') || txt.includes('apply to') || txt.includes('revise sua candidatura') || txt.includes('review your application') || txt.includes('carregar currículo') || txt.includes('upload resume') || txt.includes('avançar') || txt.includes('enviar candidatura') || txt.includes('submit application') || c.querySelector('form, .jobs-easy-apply-content')) {
+                        modal = c;
+                        break;
                     }
                 }
                 if (!modal && candidates.length > 0) modal = candidates[0];
+
+                // Tier 3 (SDUI Structural Anchor): sobe na árvore DOM a partir de botões exclusivos do Easy Apply
+                if (!modal) {
+                    const anchorBtn = Array.from(document.querySelectorAll('button')).find(b => {
+                        if (!isVisible(b) || isExcludedOverlay(b)) return false;
+                        const t = (b.innerText || '').toLowerCase().trim();
+                        return t === 'avançar' || t === 'next' || t === 'avaliar' || t === 'revisar' || t === 'review'
+                            || t === 'enviar candidatura' || t === 'submit application'
+                            || t === 'carregar currículo' || t === 'upload resume';
+                    });
+
+                    if (anchorBtn) {
+                        let cur = anchorBtn.parentElement;
+                        let bestAncestor = null;
+                        while (cur && cur !== document.body && cur !== document.documentElement) {
+                            if (isGlobalPageChrome(cur)) break;
+                            const txt = (cur.innerText || '').toLowerCase();
+                            const hasHeader = txt.includes('candidate-se') || txt.includes('apply to') || txt.includes('revise sua candidatura') || txt.includes('review your application') || /\b\d+\s*(de|of)\s*\d+\b/.test(txt);
+                            if (hasHeader) {
+                                bestAncestor = cur;
+                                // Para no primeiro container completo que já tem título + corpo + rodapé
+                                if (cur.querySelector('input, select, textarea, [role=""radio""], [role=""checkbox""]') || txt.includes('revise sua candidatura') || txt.includes('review your application') || txt.includes('carregar currículo') || txt.includes('upload resume')) {
+                                    break;
+                                }
+                            }
+                            cur = cur.parentElement;
+                        }
+                        if (bestAncestor) modal = bestAncestor;
+                    }
+                }
+
                 if (modal) {
                     document.querySelectorAll('[data-easy-apply-active-modal]').forEach(m => m.removeAttribute('data-easy-apply-active-modal'));
                     modal.setAttribute('data-easy-apply-active-modal', 'true');
@@ -2019,7 +2105,7 @@ public class JobHunterService
             return tagged;
         }
 
-        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible").First;
+        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible, dialog[open]:visible, [aria-modal='true']:visible").First;
         if (await outletModal.CountAsync() > 0)
         {
             return outletModal;
@@ -2031,7 +2117,7 @@ public class JobHunterService
     private ILocator GetEasyApplyModal(IPage page)
     {
         var tagged = page.Locator("[data-easy-apply-active-modal='true']:visible");
-        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible");
+        var outletModal = page.Locator("#artdeco-modal-outlet [role='dialog']:visible, #artdeco-modal-outlet .artdeco-modal:visible, dialog[open]:visible, [aria-modal='true']:visible");
         var direct = page.Locator(".jobs-easy-apply-modal:visible, [data-test-modal-id='easy-apply-modal']:visible, div.artdeco-modal:visible, [role='dialog']:visible");
         return tagged.Or(outletModal).Or(direct).First;
     }
@@ -2043,7 +2129,9 @@ public class JobHunterService
             return await page.EvaluateAsync<string>(@"() => {
                 try {
                     const getModal = () => {
-                        const candidates = Array.from(document.querySelectorAll('.jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], [role=""dialog""], .artdeco-modal'))
+                        const tagged = document.querySelector('[data-easy-apply-active-modal=""true""]');
+                        if (tagged && (tagged.offsetWidth > 0 || tagged.offsetHeight > 0)) return tagged;
+                        const candidates = Array.from(document.querySelectorAll('.jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], dialog[open], [aria-modal=""true""], [role=""dialog""], .artdeco-modal'))
                             .filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')));
                         for (const c of candidates) {
                             if (c.querySelector('.jobs-easy-apply-content, form, .artdeco-modal__actionbar, footer, .jobs-document-upload')) return c;
@@ -2437,9 +2525,9 @@ public class JobHunterService
             // a) Seleção inteligente do currículo ideal entre os já carregados na conta do LinkedIn
             try
             {
-                // Diagnóstico inicial e detecção estrita da seção de currículo apenas dentro do modal ativo (sem cair em document.body!)
+                // Diagnóstico inicial e detecção estrita da seção de currículo apenas dentro do modal ativo (compatível com SDUI e clássico)
                 bool hasDocSection = await page.EvaluateAsync<bool>(@"() => {
-                    const direct = document.querySelector('[data-easy-apply-active-modal=""true""], #artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]');
+                    const direct = document.querySelector('[data-easy-apply-active-modal=""true""], #artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], dialog[open], [aria-modal=""true""]');
                     const dialogs = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble'));
                     const modal = direct || dialogs.find(d => d.querySelector('form, input, select, button')) || null;
                     if (!modal) return false;
@@ -2456,10 +2544,15 @@ public class JobHunterService
 
                     const modalText = norm(modal.innerText || '');
 
-                    // 2. Palavras-chave exclusivas da etapa de currículo (nunca nome do usuário nem perguntas genéricas)
+                    // 2. Palavras-chave exclusivas da etapa de currículo (nunca disparar na tela final 'Revise sua candidatura')
+                    if (modalText.includes('revise sua candidatura') || modalText.includes('review your application')) {
+                        return false;
+                    }
+
                     if (modalText.includes('carregar curriculo') ||
                         modalText.includes('upload resume') ||
                         modalText.includes('selecione ou carregue') ||
+                        modalText.includes('select or upload') ||
                         modalText.includes('doc docx ou pdf') ||
                         modalText.includes('menos de 2 mb') ||
                         modalText.includes('.docx') ||
@@ -2497,28 +2590,25 @@ public class JobHunterService
                             || document.body;
                         if (!modal) return [];
 
-                        // 1. Identificar todos os botões de rádio ou cartões de currículo no modal
-                        let radios = Array.from(modal.querySelectorAll('input[type=""radio""], [role=""radio""]')).filter(r => {
-                            const parentContainer = r.closest('li, fieldset, .jobs-document-upload, form, div') || r.parentElement;
-                            const txt = (parentContainer?.innerText || '').toLowerCase();
-                            return txt.includes('bruno') || txt.includes('.docx') || txt.includes('.pdf') || txt.includes('cv') || txt.includes('resume') || txt.includes('curriculo') || txt.includes('2026');
-                        });
+                        // 1. Na etapa de currículo já confirmada (hasDocSection=true), cada rádio no modal representa um card de CV.
+                        // Subimos na árvore DOM a partir de cada rádio até o maior ancestral que ainda contenha EXATAMENTE 1 rádio
+                        // (isso engloba texto do arquivo, data, botão de download [⬇️] e o próprio rádio — imune a layouts SDUI!).
+                        const radios = Array.from(modal.querySelectorAll('input[type=""radio""], [role=""radio""]'));
 
-                        if (radios.length === 0) {
-                            radios = Array.from(modal.querySelectorAll('.jobs-document-upload__item input[type=""radio""], [data-test-document-upload-item] input[type=""radio""], .jobs-resume-picker__resume input[type=""radio""]'));
-                        }
-                        // Nunca usar fallback cego em todos os input[type=radio] do modal (evita confundir perguntas Sim/Não com currículos!)
-
-                        // Para cada rádio individual, identificar seu cartão isolado (garantindo 1 cartão por rádio, sem agrupar irmãos)
                         const uniqueCards = [];
                         for (const r of radios) {
-                            let card = r.closest('li, .jobs-document-upload__item, [data-test-document-upload-item], .jobs-resume-picker__resume, label') || r.parentElement;
-                            while (card && card.parentElement && card !== modal && card.querySelectorAll('input[type=""radio""], [role=""radio""]').length > 1) {
-                                const directChild = Array.from(card.children).find(ch => ch.contains(r));
-                                if (directChild) card = directChild;
-                                else break;
+                            let card = r;
+                            let cur = r.parentElement;
+                            while (cur && cur !== modal && cur !== document.body) {
+                                const radioCount = cur.querySelectorAll('input[type=""radio""], [role=""radio""]').length;
+                                if (radioCount === 1) {
+                                    card = cur;
+                                    cur = cur.parentElement;
+                                } else {
+                                    break;
+                                }
                             }
-                            if (card && !uniqueCards.includes(card)) {
+                            if (card && card !== modal && !uniqueCards.includes(card)) {
                                 uniqueCards.push(card);
                             }
                         }
@@ -2752,7 +2842,55 @@ public class JobHunterService
                             }
                         }
 
-                        if (bestCard.HasValue)
+                        async Task<bool> TryUploadExactCvAsync(string reasonLabel)
+                        {
+                            if (!File.Exists(cvFullPath)) return false;
+                            try
+                            {
+                                var activeModalDoc = GetEasyApplyModal(page);
+                                var fileInput = activeModalDoc.Locator("input[type='file']").First;
+                                if (await fileInput.CountAsync() > 0)
+                                {
+                                    AddLog($"📂 [{reasonLabel}] Anexando '{Path.GetFileName(cvFullPath)}' via input[type=file]...");
+                                    await fileInput.SetInputFilesAsync(cvFullPath);
+                                    AddLog($"✅ [CURRÍCULO ANEXADO] '{Path.GetFileName(cvFullPath)}' carregado com sucesso!");
+                                    await Task.Delay(1800, ct);
+                                    return true;
+                                }
+
+                                // Fallback SDUI: clicar em 'Carregar currículo' / 'Upload resume' capturando o FileChooser nativo
+                                var uploadBtn = activeModalDoc.Locator("button, label")
+                                    .Filter(new() { HasTextRegex = new Regex(@"(Carregar curr[ií]culo|Upload resume)", RegexOptions.IgnoreCase) })
+                                    .First;
+                                if (await uploadBtn.CountAsync() > 0 && await uploadBtn.IsVisibleAsync())
+                                {
+                                    AddLog($"📂 [{reasonLabel}] Acionando 'Carregar currículo' (FileChooser) para anexar '{Path.GetFileName(cvFullPath)}'...");
+                                    var fileChooser = await page.RunAndWaitForFileChooserAsync(async () =>
+                                    {
+                                        await uploadBtn.ClickAsync(new() { Timeout = 4000 });
+                                    }, new() { Timeout = 5000 });
+                                    await fileChooser.SetFilesAsync(cvFullPath);
+                                    AddLog($"✅ [CURRÍCULO ANEXADO] '{Path.GetFileName(cvFullPath)}' enviado via FileChooser!");
+                                    await Task.Delay(2000, ct);
+                                    return true;
+                                }
+                            }
+                            catch (Exception upEx)
+                            {
+                                AddLog($"[AVISO UPLOAD CV] {upEx.Message}");
+                            }
+                            return false;
+                        }
+
+                        // Se nenhum card existente atingiu correspondência forte (ex.: nome truncado ou idioma/stack ausente na lista)
+                        // e temos o arquivo exato na pasta CVs/, priorizamos upload direto do currículo exato!
+                        bool uploadedExactCv = false;
+                        if (highestScore < 10000 && File.Exists(cvFullPath))
+                        {
+                            uploadedExactCv = await TryUploadExactCvAsync($"UPLOAD EXATO (Score máx: {highestScore})");
+                        }
+
+                        if (!uploadedExactCv && bestCard.HasValue)
                         {
                             var winner = bestCard.Value;
                             string chosenName = !string.IsNullOrWhiteSpace(winner.DetectedFullName) ? winner.DetectedFullName : winner.FullInfo.Split('\n')[0].Trim();
@@ -2833,18 +2971,50 @@ public class JobHunterService
                     }
                     else
                     {
-                        // Fallback upload se não detectou nenhum card existente
+                        // Fallback upload se não detectou nenhum card existente (suporta input[type=file] e botão SDUI FileChooser)
                         var activeModalDoc = GetEasyApplyModal(page);
                         var fileInputs = await activeModalDoc.Locator("input[type='file']").AllAsync();
+                        bool uploadedFallback = false;
                         foreach (var fi in fileInputs)
                         {
                             if (File.Exists(cvFullPath))
                             {
                                 AddLog($"📂 [UPLOAD FALLBACK] Anexando '{Path.GetFileName(cvFullPath)}' da máquina local...");
                                 await fi.SetInputFilesAsync(cvFullPath);
+                                uploadedFallback = true;
                                 AddLog($"✅ [CURRÍCULO ANEXADO] Arquivo carregado com sucesso!");
                                 await Task.Delay(1500, ct);
                             }
+                        }
+                        if (!uploadedFallback && File.Exists(cvFullPath))
+                        {
+                            try
+                            {
+                                var uploadBtn = activeModalDoc.Locator("button, label")
+                                    .Filter(new() { HasTextRegex = new Regex(@"(Carregar curr[ií]culo|Upload resume)", RegexOptions.IgnoreCase) })
+                                    .First;
+                                if (await uploadBtn.CountAsync() > 0 && await uploadBtn.IsVisibleAsync())
+                                {
+                                    AddLog($"📂 [UPLOAD FALLBACK] Acionando FileChooser para '{Path.GetFileName(cvFullPath)}'...");
+                                    var fc = await page.RunAndWaitForFileChooserAsync(async () => await uploadBtn.ClickAsync(new() { Timeout = 4000 }), new() { Timeout = 5000 });
+                                    await fc.SetFilesAsync(cvFullPath);
+                                    uploadedFallback = true;
+                                    AddLog($"✅ [CURRÍCULO ANEXADO] '{Path.GetFileName(cvFullPath)}' enviado via FileChooser!");
+                                    await Task.Delay(2000, ct);
+                                }
+                            }
+                            catch (Exception fcEx)
+                            {
+                                AddLog($"[AVISO UPLOAD FALLBACK] {fcEx.Message}");
+                            }
+                        }
+                        if (!uploadedFallback && !File.Exists(cvFullPath))
+                        {
+                            await RecordDomDriftAsync(page, "cv_picker_drift", $"Seção de currículo detectada na Etapa {step}, porém 0 cards lidos e arquivo local ausente.", ct);
+                        }
+                        else if (!uploadedFallback)
+                        {
+                            await RecordDomDriftAsync(page, "cv_picker_drift", $"Seção de currículo detectada na Etapa {step}, porém 0 cards lidos e falha no upload fallback.", ct);
                         }
                     }
                 }
@@ -2875,9 +3045,12 @@ public class JobHunterService
                     };
                     const container = getActiveModalContainer();
 
-                    if (!container) return { success: false, count: 0, details: [] };
+                    if (!container) return { success: false, count: 0, details: [], unanswered: [] };
 
                     const details = [];
+                    const unanswered = [];
+                    let batchIdx = 1;
+                    container.querySelectorAll('[data-ea-batch-idx]').forEach(el => el.removeAttribute('data-ea-batch-idx'));
 
                     const isPlaceholderOption = (txt) => {
                         const low = (txt || '').toLowerCase().trim();
@@ -2991,7 +3164,22 @@ public class JobHunterService
                                 : validOptions.find(o => /\b(yes|sim|si)\b/i.test(o));
                         }
 
-                        if (!chosen) chosen = validOptions[0];
+                        if (!chosen) {
+                            if (cfg.useAiFirst) {
+                                const curBatchId = batchIdx++;
+                                sel.setAttribute('data-ea-batch-idx', String(curBatchId));
+                                const isSelReq = sel.hasAttribute('required') || sel.getAttribute('aria-required') === 'true' || (labelTxt || '').includes('*');
+                                unanswered.push({
+                                    idx: curBatchId,
+                                    fieldType: 'select',
+                                    label: (labelTxt || '').replace(/\s+/g, ' ').trim().substring(0, 260),
+                                    required: isSelReq,
+                                    options: validOptions.slice(0, 40)
+                                });
+                                continue;
+                            }
+                            chosen = validOptions[0];
+                        }
 
                         if (chosen) {
                             const optElem = Array.from(sel.options).find(o => (o.text || '').trim() === chosen || (o.value || '').trim() === chosen);
@@ -3071,6 +3259,18 @@ public class JobHunterService
                         } else if (((q.includes('referencia') || q.includes('indicacao') || q.includes('indicado') || q.includes('quem indicou') || q.includes('referred')) && !q.includes('preferencial'))) {
                             if (!curVal && isReq) fillVal = 'N/A';
                         } else if (!curVal && isReq) {
+                            if (cfg.useAiFirst) {
+                                const curBatchId = batchIdx++;
+                                inp.setAttribute('data-ea-batch-idx', String(curBatchId));
+                                unanswered.push({
+                                    idx: curBatchId,
+                                    fieldType: inp.tagName === 'TEXTAREA' ? 'textarea' : (inp.type === 'number' ? 'number' : 'text'),
+                                    label: (labelTxt || '').replace(/\s+/g, ' ').trim().substring(0, 260),
+                                    required: true,
+                                    options: []
+                                });
+                                continue;
+                            }
                             fillVal = inp.type === 'number' ? '4' : 'Sim';
                         }
 
@@ -3127,6 +3327,25 @@ public class JobHunterService
                                 }
                             }
                             details.push(`Radio '${q.substring(0, 30)}' -> '${targetVal.toUpperCase()}'`);
+                        } else if (cfg.useAiFirst) {
+                            const alreadyChecked = Array.from(fs.querySelectorAll('input[type=""radio""], [role=""radio""]')).some(r => r.checked || r.getAttribute('aria-checked') === 'true');
+                            if (!alreadyChecked) {
+                                const optTexts = Array.from(fs.querySelectorAll('label'))
+                                    .map(l => (l.innerText || '').replace(/\s+/g, ' ').trim())
+                                    .filter(Boolean)
+                                    .slice(0, 20);
+                                if (optTexts.length > 0) {
+                                    const curBatchId = batchIdx++;
+                                    fs.setAttribute('data-ea-batch-idx', String(curBatchId));
+                                    unanswered.push({
+                                        idx: curBatchId,
+                                        fieldType: 'radio',
+                                        label: (fs.innerText || '').replace(/\s+/g, ' ').trim().substring(0, 260),
+                                        required: true,
+                                        options: optTexts
+                                    });
+                                }
+                            }
                         }
                     }
 
@@ -3178,7 +3397,7 @@ public class JobHunterService
                         }
                     }
 
-                    return { success: true, count: details.length, details: details };
+                    return { success: true, count: details.length, details: details, unanswered: unanswered };
                 }", new
                 {
                     linkedin = profile.DadosPessoais.LinkedIn,
@@ -3187,7 +3406,8 @@ public class JobHunterService
                     city = profile.DadosPessoais.Cidade,
                     currentCompany = !string.IsNullOrWhiteSpace(profile.HistoricoProfissional.EmpresaAtual)
                         ? profile.HistoricoProfissional.EmpresaAtual
-                        : profile.HistoricoProfissional.EmpresaAnterior
+                        : profile.HistoricoProfissional.EmpresaAnterior,
+                    useAiFirst = _aiFormAssistant.IsConfigured
                 });
 
                 if (domFillResult.TryGetProperty("details", out var dArray) && dArray.GetArrayLength() > 0)
@@ -3196,6 +3416,130 @@ public class JobHunterService
                     foreach (var item in dArray.EnumerateArray())
                     {
                         AddLog($"   ✔️ {item.GetString()}");
+                    }
+                }
+
+                // b.0.1) MOTOR AI-FIRST + MEMÓRIA DE RESPOSTAS (Resolve campos customizados em 1 lote JSON, sem chutes)
+                if (domFillResult.TryGetProperty("unanswered", out var uArray) && uArray.ValueKind == JsonValueKind.Array && uArray.GetArrayLength() > 0)
+                {
+                    var pendingFields = new List<FormFieldPrompt>();
+                    foreach (var item in uArray.EnumerateArray())
+                    {
+                        var promptField = new FormFieldPrompt
+                        {
+                            Idx = item.TryGetProperty("idx", out var idxP) ? idxP.GetInt32() : 0,
+                            FieldType = item.TryGetProperty("fieldType", out var ftP) ? (ftP.GetString() ?? "text") : "text",
+                            Label = item.TryGetProperty("label", out var lbP) ? (lbP.GetString() ?? "") : "",
+                            Required = item.TryGetProperty("required", out var rqP) && rqP.GetBoolean()
+                        };
+                        if (item.TryGetProperty("options", out var optP) && optP.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var o in optP.EnumerateArray())
+                            {
+                                var optText = o.GetString();
+                                if (!string.IsNullOrWhiteSpace(optText)) promptField.Options.Add(optText);
+                            }
+                        }
+                        if (promptField.Idx > 0 && !string.IsNullOrWhiteSpace(promptField.Label))
+                        {
+                            pendingFields.Add(promptField);
+                        }
+                    }
+
+                    if (pendingFields.Count > 0)
+                    {
+                        var resolvedBatch = new List<FormFieldAnswer>();
+                        var remainingForAi = new List<FormFieldPrompt>();
+
+                        // 1. Tenta responder em 0ms via Memória de Respostas (Answer Memory)
+                        foreach (var pf in pendingFields)
+                        {
+                            string? cached = await _answerMemory.TryGetAnswerAsync(pf.Label, pf.FieldType, pf.Options, ct);
+                            if (!string.IsNullOrWhiteSpace(cached))
+                            {
+                                resolvedBatch.Add(new FormFieldAnswer
+                                {
+                                    Idx = pf.Idx,
+                                    Action = pf.FieldType == "select" ? "select" : (pf.FieldType == "radio" || pf.FieldType == "checkbox" ? "click" : "fill"),
+                                    Value = cached,
+                                    Reason = "Answer Memory (0ms)",
+                                    Reusable = false
+                                });
+                                AddLog($"   🧠 [MEMÓRIA 0ms] '{pf.Label.Substring(0, Math.Min(pf.Label.Length, 38))}' -> '{cached}'");
+                            }
+                            else
+                            {
+                                remainingForAi.Add(pf);
+                            }
+                        }
+
+                        // 2. Perguntas inéditas da etapa vão juntas em 1 ÚNICA chamada estruturada ao IChatClient
+                        if (remainingForAi.Count > 0 && _aiFormAssistant.IsConfigured)
+                        {
+                            AddLog($"🤖 [AI-FIRST LOTE] Enviando {remainingForAi.Count} pergunta(s) customizada(s) em 1 chamada JSON ({_aiFormAssistant.ProviderName}/{_aiFormAssistant.ModelName})...");
+                            var aiAnswers = await _aiFormAssistant.AnswerFormBatchAsync(remainingForAi, job.Title, profile, msg => AddLog(msg), ct);
+                            var remainingMap = remainingForAi.ToDictionary(f => f.Idx);
+
+                            foreach (var ans in aiAnswers)
+                            {
+                                resolvedBatch.Add(ans);
+                                if (remainingMap.TryGetValue(ans.Idx, out var origField))
+                                {
+                                    AddLog($"   ✨ [AI-FIRST] '{origField.Label.Substring(0, Math.Min(origField.Label.Length, 38))}' -> '{ans.Value}' ({ans.Reason})");
+                                    if (ans.Reusable)
+                                    {
+                                        await _answerMemory.SaveAnswerAsync(origField.Label, origField.FieldType, ans.Value, "AI", ct);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Aplica todas as respostas (Memória + AI-First) no DOM via [data-ea-batch-idx]
+                        if (resolvedBatch.Count > 0)
+                        {
+                            var applyPayload = resolvedBatch.Select(a => new { idx = a.Idx, action = a.Action, value = a.Value }).ToList();
+                            await page.EvaluateAsync(@"(items) => {
+                                const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                                for (const item of items) {
+                                    const el = document.querySelector(`[data-ea-batch-idx='${item.idx}']`);
+                                    if (!el) continue;
+                                    try {
+                                        el.scrollIntoView({ block: 'center' });
+                                        if (item.action === 'select' && el.tagName.toLowerCase() === 'select') {
+                                            const target = norm(item.value);
+                                            const opt = Array.from(el.options).find(o => norm(o.text) === target || norm(o.value) === target)
+                                                || Array.from(el.options).find(o => norm(o.text).includes(target) || target.includes(norm(o.text)));
+                                            if (opt) {
+                                                el.value = opt.value;
+                                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                                                el.dispatchEvent(new Event('blur', { bubbles: true }));
+                                            }
+                                        } else if (item.action === 'click') {
+                                            const target = norm(item.value);
+                                            const labels = Array.from(el.querySelectorAll('label'));
+                                            const lbl = labels.find(l => norm(l.innerText) === target)
+                                                || labels.find(l => norm(l.innerText).includes(target));
+                                            if (lbl) {
+                                                lbl.click();
+                                            } else {
+                                                el.click();
+                                            }
+                                        } else {
+                                            const proto = el.tagName.toLowerCase() === 'textarea'
+                                                ? window.HTMLTextAreaElement.prototype
+                                                : window.HTMLInputElement.prototype;
+                                            const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                                            if (nativeSetter) nativeSetter.call(el, item.value);
+                                            else el.value = item.value;
+                                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                                            el.dispatchEvent(new Event('blur', { bubbles: true }));
+                                        }
+                                    } catch(e) {}
+                                }
+                            }", applyPayload);
+                        }
                     }
                 }
             }
@@ -3417,12 +3761,20 @@ public class JobHunterService
                     }
                     else if (string.IsNullOrEmpty(currentVal) && isRequired)
                     {
-                        string fallbackValue = "";
-                        if (_deepSeekService.IsConfigured)
+                        string fallbackValue = await _answerMemory.TryGetAnswerAsync(question, inputType, null, ct) ?? "";
+                        if (!string.IsNullOrEmpty(fallbackValue))
+                        {
+                            AddLog($"   🧠 [MEMÓRIA 0ms] '{fallbackValue}' para '{question.Substring(0, Math.Min(question.Length, 35))}'");
+                        }
+                        else if (_aiFormAssistant.IsConfigured)
                         {
                             try
                             {
-                                fallbackValue = await _deepSeekService.AnswerFormQuestionAsync(question, inputType, job.Title, profile, msg => AddLog(msg), ct) ?? "";
+                                fallbackValue = await _aiFormAssistant.AnswerFormQuestionAsync(question, inputType, job.Title, profile, msg => AddLog(msg), ct) ?? "";
+                                if (!string.IsNullOrEmpty(fallbackValue))
+                                {
+                                    await _answerMemory.SaveAnswerAsync(question, inputType, fallbackValue, "AI", ct);
+                                }
                             }
                             catch { }
                         }
@@ -3454,6 +3806,14 @@ public class JobHunterService
                     try { await group.ScrollIntoViewIfNeededAsync(); } catch { }
                     string rawGroupText = await group.InnerTextAsync();
                     string groupText = NormalizeQuestionText(rawGroupText);
+
+                    // Nunca mexer em grupo de rádios que seja seletor de currículo ou que já tenha opção marcada!
+                    if (groupText.Contains("carregar curriculo") || groupText.Contains("upload resume") || groupText.Contains("selecione ou carregue") || groupText.Contains("cv ") || groupText.Contains(".docx") || groupText.Contains(".pdf"))
+                        continue;
+
+                    bool alreadyHasCheckedRadio = await group.EvaluateAsync<bool>(@"el =>
+                        Array.from(el.querySelectorAll('input[type=""radio""], [role=""radio""]')).some(r => r.checked || r.getAttribute('aria-checked') === 'true')");
+                    if (alreadyHasCheckedRadio) continue;
                     
                     // Respostas Negativas Específicas (Visto, patrocínio, deficiência, antecedentes criminais, kubernetes sem experiência)
                     bool shouldBeNo = groupText.Contains("visto") || groupText.Contains("patrocinio") || 
@@ -3546,6 +3906,21 @@ public class JobHunterService
                 foreach (var sel in selects)
                 {
                     try { await sel.ScrollIntoViewIfNeededAsync(); } catch { }
+
+                    // Nunca sobrescrever dropdown que já está preenchido com um valor válido (ex: Brasil +55, Email, ou já respondido pelo AI-First)
+                    bool alreadyValid = await sel.EvaluateAsync<bool>(@"el => {
+                        if (el.disabled) return true;
+                        if (el.getAttribute('aria-invalid') === 'true') return false;
+                        const opt = el.options[el.selectedIndex];
+                        const txt = (opt ? (opt.text || opt.value || '') : '').toLowerCase().trim();
+                        if (!el.value || !txt) return false;
+                        if (txt.includes('selecionar') || txt.includes('selecione') || txt.includes('select an') || txt === 'select'
+                            || txt === 'mês' || txt === 'mes' || txt === 'month' || txt === 'ano' || txt === 'year'
+                            || txt === '--' || txt === '-') return false;
+                        return true;
+                    }");
+                    if (alreadyValid) continue;
+
                     var optTexts = (await sel.Locator("option").AllInnerTextsAsync())
                         .Select(o => o.Trim())
                         .Where(o => !string.IsNullOrEmpty(o))
@@ -3588,8 +3963,13 @@ public class JobHunterService
 
                     string? selectedOption = null;
 
+                    // 0. Código do país (+55 / Brasil)
+                    if (selQuestion.Contains("codigo do pais") || selQuestion.Contains("country code") || selQuestion.Contains("phone code") || validOptions.Any(o => o.Contains("+55")))
+                    {
+                        selectedOption = validOptions.FirstOrDefault(o => o.Contains("+55") || o.Contains("Brasil", StringComparison.OrdinalIgnoreCase) || o.Contains("Brazil", StringComparison.OrdinalIgnoreCase));
+                    }
                     // 1. Salário / Pretensão salarial
-                    if (selQuestion.Contains("salar") || selQuestion.Contains("pretens") || selQuestion.Contains("compensation") || selQuestion.Contains("remuner") || selQuestion.Contains("expectation"))
+                    else if (selQuestion.Contains("salar") || selQuestion.Contains("pretens") || selQuestion.Contains("compensation") || selQuestion.Contains("remuner") || selQuestion.Contains("expectation"))
                     {
                         selectedOption = validOptions.FirstOrDefault(o => o.Contains("30") || o.Contains("40") || o.Contains("50") || o.Contains("30k") || o.Contains("40k") || o.Contains("50k"))
                                        ?? validOptions.FirstOrDefault();
@@ -3650,12 +4030,20 @@ public class JobHunterService
                             : validOptions.FirstOrDefault(o => o.Equals("Yes", StringComparison.OrdinalIgnoreCase) || o.Equals("Sim", StringComparison.OrdinalIgnoreCase) || o.Equals("Sí", StringComparison.OrdinalIgnoreCase) || o.Equals("Si", StringComparison.OrdinalIgnoreCase));
                     }
 
-                    // 6. DeepSeek para dropdown se disponível
-                    if (string.IsNullOrEmpty(selectedOption) && _deepSeekService.IsConfigured)
+                    // 6. Memória + Microsoft.Extensions.AI para dropdown se disponível
+                    if (string.IsNullOrEmpty(selectedOption))
+                    {
+                        selectedOption = await _answerMemory.TryGetAnswerAsync(selQuestion, "select", validOptions, ct);
+                    }
+                    if (string.IsNullOrEmpty(selectedOption) && _aiFormAssistant.IsConfigured)
                     {
                         try
                         {
-                            selectedOption = await _deepSeekService.PickSelectOptionAsync(selQuestion, validOptions, job.Title, profile, msg => AddLog(msg), ct);
+                            selectedOption = await _aiFormAssistant.PickSelectOptionAsync(selQuestion, validOptions, job.Title, profile, msg => AddLog(msg), ct);
+                            if (!string.IsNullOrEmpty(selectedOption))
+                            {
+                                await _answerMemory.SaveAnswerAsync(selQuestion, "select", selectedOption, "AI", ct);
+                            }
                         }
                         catch { }
                     }
@@ -3993,6 +4381,10 @@ public class JobHunterService
                 if (visibleList.Any())
                 {
                     AddLog($"🔍 [BOTÕES NO MODAL] {string.Join(" | ", visibleList)}");
+                    if (visibleList.Any(v => v.Contains("Pular para pesquisa", StringComparison.OrdinalIgnoreCase) || v.Contains("Skip to search", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        await RecordDomDriftAsync(page, "modal_isolation_drift", $"Etapa {step}: botões globais do LinkedIn vazaram para o container do modal.", ct);
+                    }
                 }
 
                 clicked = btnResult.TryGetProperty("clicked", out var cVal) && cVal.GetBoolean();
@@ -4248,14 +4640,16 @@ public class JobHunterService
             // =========================================================================
             // 🧠 CAMADA 1.5: DEEPSEEK AUTO-HEALING / AUTO-CORREÇÃO EM TEMPO REAL
             // =========================================================================
-            if (_deepSeekService.IsConfigured)
+            if (_aiFormAssistant.IsConfigured)
             {
-                AddLog("🤖 [DEEPSEEK AUTO-HEALING] Analisando o modal e erros na tela para auto-correção...");
+                AddLog($"🤖 [AI AUTO-HEALING] Analisando o modal e erros na tela ({_aiFormAssistant.ProviderName}/{_aiFormAssistant.ModelName})...");
                 try
                 {
                     var modalSnapshot = await page.EvaluateAsync<string>(@"() => {
                         const getModal = () => {
-                            const outlet = document.querySelector('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""]');
+                            const tagged = document.querySelector('[data-easy-apply-active-modal=""true""]');
+                            if (tagged && (tagged.offsetWidth > 0 || tagged.offsetHeight > 0)) return tagged;
+                            const outlet = document.querySelector('#artdeco-modal-outlet [role=""dialog""], #artdeco-modal-outlet .artdeco-modal, .jobs-easy-apply-modal, [data-test-modal-id=""easy-apply-modal""], dialog[open], [aria-modal=""true""]');
                             if (outlet && outlet.querySelector('input, select, textarea, button')) return outlet;
                             const candidates = Array.from(document.querySelectorAll('[role=""dialog""], .artdeco-modal')).filter(d => !d.closest('#msg-overlay, .msg-overlay-list-bubble') && (!d.id || !d.id.includes('msg-overlay')));
                             for (const c of candidates) {
@@ -4327,7 +4721,7 @@ public class JobHunterService
                     }");
                     lastModalSnapshot = modalSnapshot;
 
-                    var actions = await _deepSeekService.DiagnoseAndSolveModalAsync(modalSnapshot, job.Title, profile, msg => AddLog(msg), ct);
+                    var actions = await _aiFormAssistant.DiagnoseAndSolveModalAsync(modalSnapshot, job.Title, profile, msg => AddLog(msg), ct);
                     lastAiActions = actions;
                     if (actions != null && actions.Any())
                     {
@@ -4909,6 +5303,10 @@ public class JobHunterService
         }
 
         AddLog($"[LINKEDIN LIVE] {cards.Count} cards carregados na página!");
+        if (cards.Count <= 1)
+        {
+            await RecordDomDriftAsync(page, "search_cards_drift", $"Busca LinkedIn retornou apenas {cards.Count} card(s) para URL '{url}'.", ct);
+        }
 
         // Registrar busca no banco de dados para rastreabilidade
         try
@@ -6050,7 +6448,11 @@ public class JobHunterService
                         else if (qNorm.Contains("data") || qNorm.Contains("date")) answer = DateTime.Now.AddDays(1).ToString("dd/MM/yyyy");
 
                         else if (qNorm.Contains("ano") || qNorm.Contains("experienc") || inputType == "number") answer = profile.TempoExperienciaAnos.CSharp.ToString();
-                        if (string.IsNullOrEmpty(answer) && _deepSeekService.IsConfigured)
+                        if (string.IsNullOrEmpty(answer))
+                        {
+                            answer = await _answerMemory.TryGetAnswerAsync(question, inputType, null, ct) ?? "";
+                        }
+                        if (string.IsNullOrEmpty(answer) && _aiFormAssistant.IsConfigured)
 
                         {
 
@@ -6058,7 +6460,11 @@ public class JobHunterService
 
                             {
 
-                                answer = await _deepSeekService.AnswerFormQuestionAsync(question, inputType, job.Title, profile, msg => AddLog(msg), ct) ?? "";
+                                answer = await _aiFormAssistant.AnswerFormQuestionAsync(question, inputType, job.Title, profile, msg => AddLog(msg), ct) ?? "";
+                                if (!string.IsNullOrEmpty(answer))
+                                {
+                                    await _answerMemory.SaveAnswerAsync(question, inputType, answer, "AI", ct);
+                                }
 
                             }
 

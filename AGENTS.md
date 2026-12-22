@@ -13,6 +13,7 @@ Consulte e aplique sempre as regras detalhadas em:
 
 Procedimentos multi-etapas reutilizáveis disponíveis em `.agents/skills/`:
 - `audit-filters-health` — auditoria de saúde dos filtros e raspagem no SQL Server (`scripts/audit-report.ps1`).
+- `check-linkedin-health` — canário preventivo de layout / detecção de *DOM Drift* do LinkedIn (busca SDUI, isolamento do modal, seletor de CV e *Answer Memory* via `scripts/linkedin-health.ps1`).
 - `debug-linkedin-dom` — runbook de inspeção Playwright quando o LinkedIn altera seletores/DOM.
 - `debug-failed-apply` — diagnóstico rápido de falhas em formulários (`Requer Revisão`) cruzando SQL Server, `execution.log` e Caixa-Preta (`scripts/failure-report.ps1`).
 - `solid-refactor-step` — roteiro incremental de refatoração SOLID/Clean Code com xUnit e atualização de docs.

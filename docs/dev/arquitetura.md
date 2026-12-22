@@ -25,12 +25,13 @@ flowchart TB
         JH["JobHunterService\n(Orquestração, Scraping e Autofill)"]
         FE["JobFilterEngine (IJobFilterEngine)\n(Triagem Determinística — 60 testes xUnit)"]
         RS["ResumeSelector (IResumeSelector)\n(Idioma, Stack e Seleção de CV — 9 testes xUnit)"]
-        DS["DeepSeekService\n(Respostas de Formulário e Diagnóstico de Modal)"]
+        AI["AiFormAssistant (IAiFormAssistant)\n(Microsoft.Extensions.AI / IChatClient + Lote AI-First)"]
+        MEM["AnswerMemoryService (IAnswerMemoryService)\n(Cache 0ms + SQL Server LearnedAnswers)"]
     end
 
     subgraph Infra["Infraestrutura Externa e Persistência"]
         PW["Microsoft Playwright (Chromium)"]
-        LLM["DeepSeek Chat Completions API"]
+        LLM["Cloud LLM API (DeepSeek / OpenAI / Gemini compat)"]
         SQL["SQL Server (JobHunterDb via EF Core)"]
         FS["Arquivos Locais (CVs/, *_state.json, docs/)"]
     end
@@ -40,14 +41,18 @@ flowchart TB
     SWAGGER --> API
     API --> JH
     API --> SQL
+    API --> AI
+    API --> MEM
     DOCAPI --> FS
     JH --> FE
     JH --> RS
     JH --> PW
-    JH --> DS
+    JH --> AI
+    JH --> MEM
     JH --> SQL
     JH --> FS
-    DS --> LLM
+    AI --> LLM
+    MEM --> SQL
 ```
 
 ---
@@ -60,14 +65,14 @@ flowchart TB
 | `Services/JobHunterService.cs` | Motor principal (Singleton): ciclo de execução, fila em lote, raspagem LinkedIn/Indeed e preenchimento de formulários (delega triagem para `IJobFilterEngine` e seleção de CV/idioma para `IResumeSelector`). |
 | `Services/Filtering/` | `IJobFilterEngine` + `JobFilterEngine`: motor puro e determinístico de triagem (senioridade, stack `.NET`/React, PcD, títulos genéricos e validação ao vivo). |
 | `Services/Resume/` | `IResumeSelector` + `ResumeSelector`: detecção linguística (PT/EN com limpeza de ruído da UI), detecção de stack e mapeamento configurável de currículos (`JobHunter:Resumes`). |
-| `Services/DeepSeekService.cs` | Cliente HTTP para a API da DeepSeek: seleção de dropdowns, resposta a perguntas abertas e diagnóstico JSON de modais travados. |
-| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests.cs` + `ResumeSelectorTests.cs` — **69 casos** cobrindo regras, idiomas e regressões). |
-| `Data/JobHunterDbContext.cs` | Contexto EF Core mapeando as 5 tabelas do SQL Server e índices únicos de deduplicação. |
+| `Services/AI/` | `IAiFormAssistant` + `AiFormAssistant` (`Microsoft.Extensions.AI` `IChatClient`), `CandidatePromptBuilder` (100% dinâmico via perfil) e `IAnswerMemoryService` / `AnswerMemoryService` (cache 0 ms + SQL Server `LearnedAnswers`). |
+| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests`, `ResumeSelectorTests`, `AiFormAssistantTests`, `AnswerMemoryAndEvalsTests` — cobrindo filtros, CV, `IChatClient`, memória de respostas e Evals determinísticos de IA). |
+| `Data/JobHunterDbContext.cs` | Contexto EF Core mapeando as 6 tabelas do SQL Server (`JobApplications`, `JobDiagnostics`, `JobSearchQueries`, `JobAuditLogs`, `SavedSearches` e `LearnedAnswers`) e índices únicos. |
 | `Models/*.cs` | Entidades de persistência e modelo `CandidateProfile`. |
 | `wwwroot/index.html` | Painel SPA em React (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria). |
 | `wwwroot/docs/index.html` | Portal web de documentação viva renderizando `docs/**/*.md` com Mermaid e alternância Usuário/Desenvolvedor. |
 | `docs/` | Documentação *Docs-as-Code* separada em `user/`, `dev/` e `dev/adr/`. |
-| `AGENTS.md` e `.agents/` | Customizações de Engenharia Assistida por IA: **Rules** (`privacy`, `living-docs`, `git-commits`) e **Skills** (`audit-filters-health`, `debug-linkedin-dom`, `debug-failed-apply`, `solid-refactor-step`). |
+| `AGENTS.md` e `.agents/` | Customizações de Engenharia Assistida por IA: **Rules** (`privacy`, `living-docs`, `git-commits`) e **Skills** (`audit-filters-health`, `check-linkedin-health`, `debug-linkedin-dom`, `debug-failed-apply`, `solid-refactor-step`). |
 
 ---
 
@@ -214,6 +219,18 @@ erDiagram
         string Title
         string SearchUrl
         string Description
+        datetime CreatedAt
+    }
+
+    LearnedAnswers {
+        int Id PK
+        string NormalizedQuestion UK
+        string OriginalQuestion
+        string FieldType
+        string Answer
+        string Source
+        int HitCount
+        datetime LastUsedAt
         datetime CreatedAt
     }
 

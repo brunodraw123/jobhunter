@@ -29,9 +29,9 @@ flowchart LR
 | `Services/JobHunterService.cs` (`~6.630 linhas`) | **Violação de SRP (God Class em refatoração):** já teve as quebras de linha normalizadas e `JobFilterEngine` + `ResumeSelector` extraídos; ainda concentra Playwright, scraping de 2 plataformas, preenchimento de modal, logs e persistência. | Continuar quebra em serviços pequenos e coesos (`IJobPlatformScraper`, `IFormAutofillEngine`). |
 | `wwwroot/index.html` (`~5.100 linhas`) | **Monólito de Front-End:** React, estado, gráficos e estilos em um único arquivo HTML sem tipagem estática. | Migrar para **Vite + React + TypeScript** com componentes por domínio e cliente HTTP tipado. |
 | `Program.cs` (`~700 linhas`) | Mistura CLI, ~20 endpoints, DDL manual via `ExecuteSqlRaw` e seed pessoal hardcoded. | Modularizar endpoints (`Endpoints/*.cs`), adotar **EF Core Migrations** reais e remover seed hardcoded. |
-| `Services/DeepSeekService.cs` | **Violação de DIP:** acoplado ao DeepSeek; parsing manual de JSON com `IndexOf('[')`; regras de perfil duplicadas no prompt. | Abstrair via **`Microsoft.Extensions.AI` (`IChatClient`)** + **Structured Outputs** (JSON Schema) + prompts 100% orientados a `CandidateProfile`. |
+| `Services/AI/` (`AiFormAssistant`) | ~~Acoplado ao DeepSeek~~ **Resolvido no Marco 8:** abstraído via **`Microsoft.Extensions.AI` (`IChatClient`)**, prompts 100% orientados a `CandidateProfile`, lote **AI-First** por etapa (`ChatResponseFormat.Json`) e **Memória de Respostas** (`LearnedAnswers`). | Evoluir com Embeddings/RAG (`JobMatcherService`) e Evals ao vivo opcionais. |
 | Execução assíncrona (`_ = service.StartHuntAsync`) | *Fire-and-forget* em `Singleton` dificulta cancelamento limpo, concorrência e observabilidade de erros. | Migrar para fila em `System.Threading.Channels` + `BackgroundService` (`IHostedService`). |
-| Testes automatizados (`JobHunterApp.Tests`) | Cobertura de **69 testes xUnit** (`JobFilterEngine` + `ResumeSelector`); ainda faltam **Evals** para prompts de IA e testes de scrapers. | Expandir `JobHunterApp.Tests` a cada módulo extraído e adicionar suíte de **Evals** para prompts de IA. |
+| Testes automatizados (`JobHunterApp.Tests`) | Cobertura de **92 testes xUnit** (`JobFilterEngine`, `ResumeSelector`, `AiFormAssistant`, `AnswerMemoryService` e suíte de **Evals de IA**). | Expandir `JobHunterApp.Tests` a cada módulo extraído (scrapers e endpoints). |
 | CORS restrito (`Program.cs`) | ~~CORS permissivo~~ **Resolvido na Fase 1:** restrito a origens locais configuráveis via `Cors:AllowedOrigins` em `appsettings.json`. | Manter origens explícitas por ambiente. |
 
 ---
@@ -52,10 +52,10 @@ flowchart LR
 - [ ] Substituir `EnsureCreated()` + `CREATE TABLE` manual por **EF Core Migrations** (`dotnet ef migrations add`).
 
 ### Fase 3 — Engenharia de IA Moderna no .NET
-- [ ] Introduzir `IAiFormAssistant` usando **`Microsoft.Extensions.AI` (`IChatClient`)** para suportar DeepSeek, Gemini ou OpenAI via configuração na nuvem.
-- [ ] Adotar estratégia **AI-First por etapa** (1 lote JSON estruturado por página para perguntas customizadas, eliminando chutes genéricos de `if/else`) + **Memória de Respostas (*Answer Memory*)** no SQL Server para reutilizar respostas validadas em 0 ms.
-- [ ] Trocar parsing manual de texto por **Structured Outputs** tipados (`List<FormAction>`).
-- [ ] Criar suíte de **Evals de IA** (`AiEvalsTests.cs`) com ~20 perguntas reais de formulários (e snapshots da Caixa-Preta) para medir precisão antes/depois de mudanças de prompt ou modelo.
+- [x] Introduzir `IAiFormAssistant` usando **`Microsoft.Extensions.AI` (`IChatClient`)** para suportar DeepSeek, Gemini ou OpenAI via configuração na nuvem (`Ai:*` / `DeepSeek:*`).
+- [x] Adotar estratégia **AI-First por etapa** (1 lote JSON estruturado por página para perguntas customizadas, eliminando chutes genéricos de `if/else`) + **Memória de Respostas (*Answer Memory*)** no SQL Server (`LearnedAnswers`) para reutilizar respostas validadas em 0 ms.
+- [x] Trocar parsing manual de texto por **Structured Outputs** tipados (`FormBatchResponse` / `List<FormAction>` com `ChatResponseFormat.Json` e validação contra alucinação de opções).
+- [x] Criar suíte de **Evals de IA** (`AnswerMemoryAndEvalsTests.cs` + `AiFormAssistantTests.cs`) cobrindo cenários reais de formulários (CI&T, Milestone One, Trinks, Kubernetes, MongoDB e guardrails de diversidade).
 - [ ] Implementar `JobMatcherService` com **Embeddings / RAG** para calcular *Match Score (0–100%)* entre a vaga e os currículos.
 
 ### Fase 4 — Concorrência, MCP Server e Observabilidade

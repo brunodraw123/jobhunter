@@ -14,6 +14,7 @@ public class JobHunterDbContext : DbContext
     public DbSet<JobSearchQuery> JobSearchQueries => Set<JobSearchQuery>();
     public DbSet<JobAuditLog> JobAuditLogs => Set<JobAuditLog>();
     public DbSet<SavedSearch> SavedSearches => Set<SavedSearch>();
+    public DbSet<LearnedAnswer> LearnedAnswers => Set<LearnedAnswer>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -29,6 +30,13 @@ public class JobHunterDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.JobApplicationId);
+        });
+
+        modelBuilder.Entity<LearnedAnswer>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.NormalizedQuestion).HasMaxLength(400);
+            entity.HasIndex(e => e.NormalizedQuestion).IsUnique();
         });
     }
 }
