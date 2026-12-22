@@ -1,0 +1,34 @@
+name: CI — Build & Tests
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+
+jobs:
+  build-and-test:
+    name: Build .NET 8 & xUnit (92+ testes + AI Evals)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar dependências NuGet
+        run: dotnet restore JobHunterApp.sln
+
+      - name: Compilar solução (Release)
+        run: dotnet build JobHunterApp.sln --configuration Release --no-restore
+
+      - name: Executar testes unitários e AI Evals (xUnit)
+        run: dotnet test JobHunterApp.sln --configuration Release --no-build --verbosity normal

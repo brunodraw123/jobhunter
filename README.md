@@ -1,6 +1,8 @@
 # JobHunter AI
 
-Plataforma Full Stack de **automação de busca, triagem híbrida (regras determinísticas + LLM) e auditoria de vagas** construída com **.NET 8**, **Microsoft Playwright**, **SQL Server (EF Core)**, **DeepSeek AI** e **React**.
+[![CI — Build & Tests](https://github.com/brunodraw123/jobhunter/actions/workflows/ci.yml/badge.svg)](https://github.com/brunodraw123/jobhunter/actions/workflows/ci.yml)
+
+Plataforma Full Stack de **automação de busca, triagem híbrida (regras determinísticas + LLM) e auditoria de vagas** construída com **.NET 8**, **Microsoft Playwright**, **SQL Server (EF Core)**, **`Microsoft.Extensions.AI`** e **React**.
 
 O sistema permite capturar, filtrar, auditar e (opcionalmente) submeter candidaturas com controle total de limites, parada imediata (*STOP*), histórico de consultas e seleção automática de currículo por stack e idioma.
 
@@ -23,9 +25,10 @@ O sistema permite capturar, filtrar, auditar e (opcionalmente) submeter candidat
 flowchart LR
     UI["Painel Web React\n(http://localhost:5000)"] --> API["ASP.NET Core 8\nMinimal APIs"]
     DOCS["Portal de Docs\n(/docs + /swagger)"] --> API
-    API --> SVC["JobHunterService\n(Orquestração, Filtros e Scraping)"]
-    SVC --> PW["Microsoft Playwright\n(Chromium + Sessão Salva)"]
-    SVC --> AI["DeepSeekService\n(Apoio a Formulários e Diagnóstico)"]
+    API --> SVC["JobHunterService\n(Orquestração e Scraping)"]
+    SVC --> ENG["JobFilterEngine & ResumeSelector\n(SOLID + xUnit)"]
+    SVC --> PW["Microsoft Playwright\n(Chromium + Sessão SDUI)"]
+    SVC --> AI["AiFormAssistant + AnswerMemory\n(Microsoft.Extensions.AI / IChatClient)"]
     API --> DB["SQL Server\n(EF Core — JobHunterDb)"]
     SVC --> DB
 ```

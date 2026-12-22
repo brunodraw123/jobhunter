@@ -18,6 +18,15 @@ Procedimentos multi-etapas reutilizáveis disponíveis em `.agents/skills/`:
 - `debug-failed-apply` — diagnóstico rápido de falhas em formulários (`Requer Revisão`) cruzando SQL Server, `execution.log` e Caixa-Preta (`scripts/failure-report.ps1`).
 - `solid-refactor-step` — roteiro incremental de refatoração SOLID/Clean Code com xUnit e atualização de docs.
 
+## Comandos Rápidos do Workspace (Atalhos do Usuário)
+| Frase rápida | Ação esperada |
+|---|---|
+| `"sobe na develop"` / `"faz o commit"` | Roda checklist pré-commit (`dotnet test -c Release` + varredura de privacidade), commita e faz push na branch `develop`. |
+| `"promove pra main"` | Faz merge validado de `develop` em `main`, envia `origin/main` (acionando GitHub Actions CI) e volta para `develop`. |
+| `"diagnostica as últimas falhas"` | Executa a skill `debug-failed-apply` (`scripts/failure-report.ps1` + Caixa-Preta + `execution.log`). |
+| `"checa a saúde do layout"` | Executa a skill `check-linkedin-health` (`scripts/linkedin-health.ps1`, 100% somente-leitura). |
+| `"audita os filtros"` | Executa a skill `audit-filters-health` (`scripts/audit-report.ps1` no SQL Server). |
+
 ## Diretriz de Evolução Arquitetural
 - Evite adicionar novas regras de negócio diretamente à classe monolítica `Services/JobHunterService.cs`; prefira extrair ou criar serviços coesos seguindo o plano em `docs/dev/roadmap-evolucao.md`.
 - Sempre valide alterações de código com `dotnet build` (e `dotnet test` assim que a suíte xUnit for criada) antes de concluir.
