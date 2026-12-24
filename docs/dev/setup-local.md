@@ -91,10 +91,39 @@ Abre uma janela dedicada do Chromium para autenticação manual no Indeed e grav
 
 ---
 
-## 5. Checklist de Segurança antes de Commits
+## 5. Execução via Docker & Homelab (Ubuntu Server Linux)
 
-Nunca suba para o Git:
-- `appsettings.Development.json`, `.env*` ou chaves `sk-...`
+O projeto possui suporte completo a containers Linux (`Dockerfile` multi-stage + `docker-compose.yml` com `JobHunterApp` em modo `Headless: true` e **SQL Server 2022 Express** com limite configurável de RAM).
+
+### Preparação automática no Ubuntu Server 24.04 LTS
+```bash
+git clone https://github.com/brunodraw123/jobhunter.git
+cd jobhunter
+chmod +x scripts/setup-homelab.sh
+sudo ./scripts/setup-homelab.sh
+```
+O script configura tampa fechada sem suspender (`HandleLidSwitch=ignore`), swap de 2 GB, **Docker Engine + Compose** e **Tailscale** (acesso remoto privado pelo celular sem abrir portas no roteador).
+
+### Subindo os containers
+```bash
+# 1. Crie o .env local (ignorado pelo Git) a partir do modelo
+cp .env.example .env
+nano .env
+
+# 2. Copie do PC principal para a raiz do projeto no servidor:
+#    candidate_profile.json, linkedin_state.json e a pasta CVs/
+
+# 3. Construa e suba App + Banco em segundo plano
+docker compose up -d --build
+```
+> **Login em servidor sem interface gráfica:** realize o login normalmente no PC principal (com tela) e copie o arquivo `linkedin_state.json` atualizado para a pasta mapeada no servidor Linux. O container Chromium *headless* reaproveita a sessão automaticamente.
+
+---
+
+## 6. Checklist de Segurança antes de Commits
+
+Nunca suba para o Git (nem para imagens Docker via `.dockerignore`):
+- `appsettings.Development.json`, `.env` ou chaves `sk-...` (apenas `.env.example` com placeholders é versionado)
 - `candidate_profile.json` e pasta `CVs/`
 - `linkedin_state.json`, `indeed_state.json` ou `*_state.json`
-- Logs e prints de debug (`wwwroot/logs/`, `wwwroot/audit_log.txt`, `wwwroot/*_debug.png`)
+- Logs e prints de debug (`wwwroot/logs/`, `wwwroot/debug/`, `wwwroot/audit_log.txt`, `wwwroot/*_debug.png`)
