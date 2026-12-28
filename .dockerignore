@@ -1,0 +1,30 @@
+# Artefatos de build e IDE
+bin/
+obj/
+.git/
+.github/
+.vs/
+.vscode/
+.agents/
+JobHunterApp.Tests/
+*.sln
+*.user
+
+# NUNCA incluir segredos, sessões ou dados pessoais na imagem Docker
+appsettings.Development.json
+appsettings.*.local.json
+.env
+.env.*
+!.env.example
+candidate_profile.json
+CVs/
+*_state.json
+code.txt
+
+# Logs, gravações e prints locais
+wwwroot/logs/
+wwwroot/debug/
+wwwroot/recordings/
+wwwroot/*.png
+wwwroot/audit_log.txt
+*.log

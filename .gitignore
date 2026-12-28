@@ -18,6 +18,7 @@ appsettings.Development.json
 appsettings.*.local.json
 .env
 .env.*
+!.env.example
 
 # Browser Sessions, Cookies & 2FA Temp Files
 indeed_state.json

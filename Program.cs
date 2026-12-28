@@ -785,7 +785,15 @@ Console.WriteLine("📖 Portal de Documentação em:  http://localhost:5000/docs
 Console.WriteLine("⚡ Swagger / OpenAPI em:       http://localhost:5000/swagger");
 Console.WriteLine("==================================================");
 
-app.Run("http://localhost:5000");
+var configuredUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
+if (string.IsNullOrWhiteSpace(configuredUrls))
+{
+    app.Run("http://localhost:5000");
+}
+else
+{
+    app.Run();
+}
  
 public record BatchStatusRequest(List<int> Ids, string Status);
 public record BatchRetryRequest(List<int> Ids);

@@ -1,0 +1,66 @@
+services:
+  # ===========================================================================
+  # Banco de Dados: SQL Server 2022 Express (Linux x64)
+  # Otimizado para homelab (ex.: Acer Aspire 5750 com 4 GB de RAM + swap)
+  # ===========================================================================
+  jobhunter-db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: jobhunter-db
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
+      MSSQL_MEMORY_LIMIT_MB: "${MSSQL_MEMORY_LIMIT_MB:-1536}"
+    ports:
+      - "127.0.0.1:1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ===========================================================================
+  # Aplicação Principal: JobHunter AI (.NET 8 + Playwright Chromium Headless)
+  # ===========================================================================
+  jobhunter-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jobhunter-app
+    restart: unless-stopped
+    depends_on:
+      jobhunter-db:
+        condition: service_healthy
+    # Essencial para o Chromium não sofrer crash por falta de /dev/shm no Docker
+    shm_size: "1gb"
+    ports:
+      - "5000:5000"
+    environment:
+      ASPNETCORE_URLS: "http://+:5000"
+      ConnectionStrings__DefaultConnection: "Server=jobhunter-db,1433;Database=JobHunterDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;"
+      JobHunter__Headless: "true"
+      JobHunter__SlowMoMs: "${JOBHUNTER_SLOWMO_MS:-60}"
+      JobHunter__CvDirectory: "/app/CVs"
+      JobHunter__Resumes__Backend: "${CV_BACKEND:-CV_NET_Backend.docx}"
+      JobHunter__Resumes__FullstackReact: "${CV_REACT:-CV_Fullstack_NET_React.docx}"
+      JobHunter__Resumes__FullstackAngular: "${CV_ANGULAR:-CV_Fullstack_NET_Angular.docx}"
+      Ai__Provider: "${AI_PROVIDER:-DeepSeek}"
+      Ai__ApiKey: "${AI_API_KEY}"
+      Ai__BaseUrl: "${AI_BASE_URL:-https://api.deepseek.com}"
+      Ai__Model: "${AI_MODEL:-deepseek-chat}"
+      Cors__AllowedOrigins__0: "http://localhost:5000"
+      Cors__AllowedOrigins__1: "${TAILSCALE_ORIGIN:-http://127.0.0.1:5000}"
+    volumes:
+      # Dados pessoais e sessões montados externamente (nunca gravados na imagem)
+      - ./CVs:/app/CVs:ro
+      - ./candidate_profile.json:/app/candidate_profile.json:ro
+      - ./linkedin_state.json:/app/linkedin_state.json
+      - ./wwwroot/logs:/app/wwwroot/logs
+      - ./wwwroot/debug:/app/wwwroot/debug
+
+volumes:
+  sqlserver_data:

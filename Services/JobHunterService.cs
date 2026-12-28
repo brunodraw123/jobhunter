@@ -478,7 +478,7 @@ public class JobHunterService
             bool enableVideo = _config.GetValue<bool>("JobHunter:EnableVideoRecording", false);
             browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
             {
-                Headless = false,
+                Headless = headless,
                 SlowMo = slowMo,
                 Args = new[]
                 {
@@ -1503,6 +1503,7 @@ public class JobHunterService
         }
 
         string cvDir = _config["JobHunter:CvDirectory"] ?? Path.Combine(Directory.GetCurrentDirectory(), "CVs");
+        bool headless = _config.GetValue<bool>("JobHunter:Headless", false);
         int slowMo = _config.GetValue<int>("JobHunter:SlowMoMs", 60);
 
         ct.ThrowIfCancellationRequested();
@@ -1533,7 +1534,7 @@ public class JobHunterService
             bool enableVideo = _config.GetValue<bool>("JobHunter:EnableVideoRecording", false);
             browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
             {
-                Headless = false,
+                Headless = headless,
                 SlowMo = slowMo,
                 Args = new[]
                 {
