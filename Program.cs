@@ -2,19 +2,49 @@ using System;
 using System.ClientModel;
 using System.IO;
 using System.Linq;
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.OpenApi.Models;
 using OpenAI;
 using JobHunterApp.Data;
 using JobHunterApp.Models;
 using JobHunterApp.Services;
 using JobHunterApp.Services.AI;
+using JobHunterApp.Services.Auth;
 using JobHunterApp.Services.Filtering;
 using JobHunterApp.Services.Resume;
+
+// MODO UTILITÁRIO CLI: Gerar hash PBKDF2-SHA256 seguro para Auth:AdminPasswordHash (.env / appsettings.Development.json)
+if (args.Contains("--hash-password"))
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    int idx = Array.IndexOf(args, "--hash-password");
+    string password = (idx >= 0 && idx + 1 < args.Length) ? args[idx + 1] : "";
+    if (string.IsNullOrEmpty(password))
+    {
+        Console.Write("Digite a senha para gerar o hash PBKDF2-SHA256: ");
+        password = Console.ReadLine() ?? "";
+    }
+    if (string.IsNullOrWhiteSpace(password))
+    {
+        Console.WriteLine("Senha vazia cancelada.");
+        return;
+    }
+    var hasher = new PasswordHashService();
+    string hash = hasher.HashPassword(password);
+    Console.WriteLine("\nHash PBKDF2-SHA256 gerado com sucesso (coloque em Auth:AdminPasswordHash ou AUTH_ADMIN_PASSWORD_HASH):");
+    Console.WriteLine(hash);
+    return;
+}
 
 // MODO DEDICADO: Assistente Visual de Autenticação do Indeed na Área de Trabalho
 if (args.Contains("--login-indeed"))
@@ -152,15 +182,86 @@ builder.Services.AddSingleton<IResumeSelector, ResumeSelector>();
 // Registrar servico de automacao como Singleton
 builder.Services.AddSingleton<JobHunterService>();
 
-// Habilitar OpenAPI / Swagger
+// Registrar Autenticação & Autorização (JWT Bearer + PBKDF2-SHA256 + Rate Limiting contra força bruta)
+var authOptions = builder.Configuration.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
+builder.Services.AddSingleton(authOptions);
+builder.Services.AddSingleton<IPasswordHashService, PasswordHashService>();
+builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
+builder.Services.AddSingleton<IAuthService, AuthService>();
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = JwtTokenService.CreateValidationParameters(authOptions);
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                // Padrão primário: header "Authorization: Bearer <token>".
+                // Fallback seguro para navegação de browser (/docs): cookie HttpOnly "jh_access_token".
+                if (string.IsNullOrEmpty(context.Token) &&
+                    context.Request.Cookies.TryGetValue("jh_access_token", out var cookieToken) &&
+                    !string.IsNullOrWhiteSpace(cookieToken))
+                {
+                    context.Token = cookieToken;
+                }
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", httpContext =>
+    {
+        string clientIp = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+            ?? httpContext.Connection.RemoteIpAddress?.ToString()
+            ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientIp,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+    });
+});
+
+// Habilitar OpenAPI / Swagger com suporte nativo a JWT Bearer (Botão Authorize)
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+    c.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "JobHunter AI API",
         Version = "v1",
-        Description = "API de automação de busca, triagem híbrida (regras + LLM) e auditoria de vagas com .NET 8, Playwright e SQL Server."
+        Description = "API de automação de busca, triagem híbrida (regras + LLM) e auditoria de vagas com .NET 8, Playwright, Microsoft.Extensions.AI e JWT Bearer."
+    });
+
+    var bearerScheme = new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Description = "Informe seu token JWT no formato: Bearer {seu_token}",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Reference = new OpenApiReference
+        {
+            Type = ReferenceType.SecurityScheme,
+            Id = "Bearer"
+        }
+    };
+
+    c.AddSecurityDefinition("Bearer", bearerScheme);
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        { bearerScheme, Array.Empty<string>() }
     });
 });
 
@@ -177,13 +278,56 @@ builder.Services.AddCors(options =>
     {
         policy.WithOrigins(allowedCorsOrigins)
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();
     });
 });
 
 var app = builder.Build();
 
 app.UseCors();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Middleware de Proteção Fail-Closed (quando Auth:Enabled=true e configurado):
+// Bloqueia qualquer /api/* (exceto /api/auth/*), /docs e arquivos sensíveis sem JWT válido.
+app.Use(async (context, next) =>
+{
+    if (authOptions.IsConfigured)
+    {
+        string path = context.Request.Path.Value ?? "";
+        bool isAuthEndpoint = path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase);
+        bool isProtectedApi = path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) && !isAuthEndpoint;
+        bool isProtectedDocs = path.Equals("/docs", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/docs/", StringComparison.OrdinalIgnoreCase);
+        bool isSensitiveStatic = path.StartsWith("/logs/", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/debug/", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/recordings/", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("_debug.png", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/step_", StringComparison.OrdinalIgnoreCase);
+
+        if ((isProtectedApi || isProtectedDocs || isSensitiveStatic) &&
+            !(context.User.Identity?.IsAuthenticated ?? false))
+        {
+            if (isProtectedDocs)
+            {
+                context.Response.Redirect("/");
+                return;
+            }
+
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "Não autenticado. Faça login e envie um token JWT Bearer válido."
+            });
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -193,6 +337,67 @@ app.UseSwaggerUI(c =>
 });
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+// =========================================================================
+// 0. ENDPOINTS DE AUTENTICAÇÃO (JWT BEARER + RATE LIMITING)
+// =========================================================================
+app.MapGet("/api/auth/status", (HttpContext http, IAuthService authService) =>
+{
+    bool isAuthenticated = !authService.IsAuthEnabled || (http.User.Identity?.IsAuthenticated ?? false);
+    string? username = http.User.Identity?.IsAuthenticated == true
+        ? (http.User.Identity.Name ?? http.User.FindFirstValue(ClaimTypes.Name))
+        : (authService.IsAuthEnabled ? null : "local");
+    string? role = http.User.Identity?.IsAuthenticated == true
+        ? (http.User.FindFirstValue(ClaimTypes.Role) ?? "Admin")
+        : (authService.IsAuthEnabled ? null : "Admin");
+
+    return Results.Ok(new
+    {
+        authEnabled = authService.IsAuthEnabled,
+        authenticated = isAuthenticated,
+        username,
+        role
+    });
+});
+
+app.MapPost("/api/auth/login", (LoginRequest req, HttpContext http, IAuthService authService) =>
+{
+    if (!authService.IsAuthEnabled)
+    {
+        return Results.BadRequest(new { error = "A autenticação JWT não está ativada neste ambiente." });
+    }
+
+    var result = authService.Authenticate(req.Username, req.Password);
+    if (!result.Success || result.Token == null)
+    {
+        return Results.Json(new { error = result.ErrorMessage ?? "Credenciais inválidas." }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    // Cookie HttpOnly auxiliar para abrir /docs em nova aba após login, mantendo Authorization: Bearer como padrão da API
+    http.Response.Cookies.Append("jh_access_token", result.Token.AccessToken, new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = http.Request.IsHttps,
+        Expires = result.Token.ExpiresAtUtc,
+        Path = "/"
+    });
+
+    return Results.Ok(new
+    {
+        accessToken = result.Token.AccessToken,
+        tokenType = "Bearer",
+        expiresAtUtc = result.Token.ExpiresAtUtc,
+        username = result.Token.Username,
+        role = result.Token.Role
+    });
+}).RequireRateLimiting("login");
+
+app.MapPost("/api/auth/logout", (HttpContext http) =>
+{
+    http.Response.Cookies.Delete("jh_access_token", new CookieOptions { Path = "/" });
+    return Results.Ok(new { message = "Sessão encerrada com sucesso." });
+});
 
 // Endpoints da API
 
@@ -562,7 +767,8 @@ app.MapGet("/api/docs/manifest", () =>
         new { id = "dev-roadmap", audience = "dev", group = "Evolução", title = "Roadmap: SOLID, Clean Code & IA", description = "Registro de dívida técnica e plano estruturado de refatoração e evolução futura.", path = "docs/dev/roadmap-evolucao.md", icon = "fa-road" },
         new { id = "dev-adr-001", audience = "dev", group = "Decisões (ADRs)", title = "ADR 001 — Playwright e Sessões", description = "Por que automação via Playwright com StorageState e suporte ao layout SDUI.", path = "docs/dev/adr/001-automacao-playwright-sessao.md", icon = "fa-balance-scale" },
         new { id = "dev-adr-002", audience = "dev", group = "Decisões (ADRs)", title = "ADR 002 — Triagem Híbrida (Regras + LLM)", description = "Por que combinar regras determinísticas em C# com IA apenas onde agrega valor.", path = "docs/dev/adr/002-triagem-hibrida-regras-e-llm.md", icon = "fa-brain" },
-        new { id = "dev-adr-003", audience = "dev", group = "Decisões (ADRs)", title = "ADR 003 — Microsoft.Extensions.AI e AI-First", description = "Migração para IChatClient na nuvem, lote JSON AI-First por etapa e Memória de Respostas (LearnedAnswers).", path = "docs/dev/adr/003-microsoft-extensions-ai-e-motor-ai-first.md", icon = "fa-microchip" }
+        new { id = "dev-adr-003", audience = "dev", group = "Decisões (ADRs)", title = "ADR 003 — Microsoft.Extensions.AI e AI-First", description = "Migração para IChatClient na nuvem, lote JSON AI-First por etapa e Memória de Respostas (LearnedAnswers).", path = "docs/dev/adr/003-microsoft-extensions-ai-e-motor-ai-first.md", icon = "fa-microchip" },
+        new { id = "dev-adr-004", audience = "dev", group = "Decisões (ADRs)", title = "ADR 004 — Autenticação JWT Bearer e PBKDF2", description = "Proteção de APIs com JWT Bearer, hash PBKDF2-SHA256, Rate Limiting e middleware Fail-Closed.", path = "docs/dev/adr/004-autenticacao-jwt-bearer-e-protecao-api.md", icon = "fa-shield-alt" }
     };
 
     var enriched = catalog.Select((dynamic item) =>
@@ -799,3 +1005,4 @@ public record BatchStatusRequest(List<int> Ids, string Status);
 public record BatchRetryRequest(List<int> Ids);
 public record CreateSavedSearchRequest(string Title, string SearchUrl, string? Description);
 public record SubmitCodeRequest(string Code);
+public record LoginRequest(string Username, string Password);

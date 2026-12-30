@@ -83,11 +83,15 @@ URLs disponíveis ao iniciar:
 - **Portal de Documentação Viva:** `http://localhost:5000/docs`
 - **Swagger / OpenAPI:** `http://localhost:5000/swagger`
 
-### Modo Auxiliar CLI (Login Indeed)
+### Modo Auxiliar CLI (Login Indeed e Hash de Senha JWT)
 ```powershell
+# Autenticação manual no Indeed (gera indeed_state.json)
 dotnet run -- --login-indeed
+
+# Gerar hash seguro PBKDF2-SHA256 para habilitar a Tela de Login (JWT Bearer)
+dotnet run -- --hash-password "SuaSenhaForteAqui"
 ```
-Abre uma janela dedicada do Chromium para autenticação manual no Indeed e grava a sessão em `indeed_state.json`.
+Copie o hash gerado (`v1$100000$...`) para `Auth:AdminPasswordHash` (em `appsettings.Development.json`) ou `AUTH_ADMIN_PASSWORD_HASH` (no `.env` do Docker), defina `Auth:Enabled = true` e um `JwtSecret` aleatório de pelo menos 32 caracteres.
 
 ---
 

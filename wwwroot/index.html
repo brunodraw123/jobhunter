@@ -75,6 +75,33 @@
     <script type="text/babel">
         const { useState, useEffect, useRef, useMemo } = React;
 
+        // Interceptador global de fetch: injeta "Authorization: Bearer <jwt>" em todas as chamadas /api/*
+        // e redireciona automaticamente para a tela de login caso o token expire (HTTP 401).
+        const JH_TOKEN_KEY = 'jh_jwt_token';
+        (function installJwtFetchInterceptor() {
+            if (window.__jhFetchInstalled) return;
+            window.__jhFetchInstalled = true;
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, init = {}) => {
+                const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                const isApiCall = url.startsWith('/api/') || url.includes('/api/');
+                if (isApiCall) {
+                    const token = localStorage.getItem(JH_TOKEN_KEY);
+                    const headers = new Headers(init.headers || (typeof input !== 'string' && input?.headers ? input.headers : undefined));
+                    if (token && !headers.has('Authorization')) {
+                        headers.set('Authorization', `Bearer ${token}`);
+                    }
+                    init = { ...init, headers };
+                }
+                const response = await originalFetch(input, init);
+                if (isApiCall && response.status === 401 && !url.includes('/api/auth/')) {
+                    localStorage.removeItem(JH_TOKEN_KEY);
+                    window.dispatchEvent(new CustomEvent('jh-unauthorized'));
+                }
+                return response;
+            };
+        })();
+
         // Componente Reutilizável de Gráficos Chart.js
         function ChartCanvas({ id, type, data, options, height = 'h-64' }) {
             const canvasRef = useRef(null);
@@ -122,7 +149,7 @@
             );
         }
 
-        function App() {
+        function App({ authState, onLogout }) {
             // Navegação entre abas de nível superior: 'operacional' (Hunter) ou 'analitico' (Dashboard)
             const [activeMainTab, setActiveMainTab] = useState('operacional');
             const [analyticsScope, setAnalyticsScope] = useState('real'); // Padrão: Vagas Reais para não misturar testes POC
@@ -1967,6 +1994,17 @@
                                     <span className={`w-2 h-2 rounded-full ${isRunning ? 'bg-amber-400 animate-ping' : 'bg-slate-500'}`}></span>
                                     <span>{isRunning ? 'BUSCANDO AO VIVO' : 'OCIOSO'}</span>
                                 </div>
+                                {authState?.authEnabled && (
+                                    <button
+                                        type="button"
+                                        onClick={onLogout}
+                                        className="flex items-center gap-1.5 bg-rose-950/70 hover:bg-rose-900/90 border border-rose-600/70 hover:border-rose-400 px-3 py-1.5 rounded-lg text-rose-200 hover:text-white font-semibold cursor-pointer transition-all shadow-md active:scale-95"
+                                        title={`Sessão autenticada como ${authState.username} — clique para sair (Logout)`}
+                                    >
+                                        <i className="fas fa-sign-out-alt text-xs text-rose-300"></i>
+                                        <span>Sair ({authState.username})</span>
+                                    </button>
+                                )}
                             </div>
                         </div>
                     </header>
@@ -5193,8 +5231,188 @@
             );
         }
 
+        function LoginScreen({ onLoginSuccess }) {
+            const [username, setUsername] = useState('');
+            const [password, setPassword] = useState('');
+            const [showPassword, setShowPassword] = useState(false);
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState('');
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setError('');
+                setLoading(true);
+                try {
+                    const res = await fetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: username.trim(), password })
+                    });
+                    if (res.status === 429) {
+                        setError('Muitas tentativas de login. Aguarde 1 minuto e tente novamente.');
+                        return;
+                    }
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.accessToken) {
+                        setError(data.error || 'Usuário ou senha inválidos.');
+                        return;
+                    }
+                    localStorage.setItem(JH_TOKEN_KEY, data.accessToken);
+                    onLoginSuccess({ username: data.username, role: data.role });
+                } catch (err) {
+                    setError('Falha ao conectar ao servidor de autenticação.');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-[#070b12] text-slate-100 flex items-center justify-center p-4">
+                    <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-2xl shadow-2xl p-8 backdrop-blur">
+                        <div className="flex flex-col items-center text-center mb-7">
+                            <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mb-4 shadow-lg">
+                                <i className="fas fa-shield-alt text-2xl text-emerald-400"></i>
+                            </div>
+                            <h1 className="text-2xl font-bold tracking-tight text-white">JobHunter AI</h1>
+                            <p className="text-xs text-slate-400 mt-1">
+                                Acesso protegido por JWT Bearer • PBKDF2-SHA256
+                            </p>
+                        </div>
+
+                        {error && (
+                            <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                                <i className="fas fa-exclamation-triangle"></i>
+                                <span>{error}</span>
+                            </div>
+                        )}
+
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Usuário</label>
+                                <div className="relative">
+                                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
+                                        <i className="fas fa-user text-xs"></i>
+                                    </span>
+                                    <input
+                                        type="text"
+                                        autoComplete="username"
+                                        required
+                                        value={username}
+                                        onChange={(e) => setUsername(e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-sm text-slate-100 focus:outline-none"
+                                        placeholder="admin"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Senha</label>
+                                <div className="relative">
+                                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
+                                        <i className="fas fa-lock text-xs"></i>
+                                    </span>
+                                    <input
+                                        type={showPassword ? 'text' : 'password'}
+                                        autoComplete="current-password"
+                                        required
+                                        value={password}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl pl-9 pr-10 py-2.5 text-sm text-slate-100 focus:outline-none"
+                                        placeholder="••••••••••••"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPassword(!showPassword)}
+                                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer"
+                                        title="Mostrar/ocultar senha"
+                                    >
+                                        <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'} text-xs`}></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <button
+                                type="submit"
+                                disabled={loading}
+                                className="w-full mt-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white font-semibold text-sm transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                                <i className={`fas ${loading ? 'fa-spinner fa-spin' : 'fa-sign-in-alt'}`}></i>
+                                <span>{loading ? 'Autenticando...' : 'Entrar no Painel'}</span>
+                            </button>
+                        </form>
+
+                        <div className="mt-6 pt-4 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
+                            Protegido contra força bruta (máx. 5 tentativas/min)
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function AuthGate() {
+            const [checking, setChecking] = useState(true);
+            const [authState, setAuthState] = useState({ authEnabled: false, authenticated: true, username: 'local', role: 'Admin' });
+
+            const verifySession = async () => {
+                try {
+                    const res = await fetch('/api/auth/status');
+                    if (res.ok) {
+                        const data = await res.json();
+                        setAuthState({
+                            authEnabled: !!data.authEnabled,
+                            authenticated: !!data.authenticated,
+                            username: data.username || 'admin',
+                            role: data.role || 'Admin'
+                        });
+                    }
+                } catch {
+                    // Em caso de falha transitória de rede, mantém tela de login segura se auth estava ativa
+                } finally {
+                    setChecking(false);
+                }
+            };
+
+            useEffect(() => {
+                verifySession();
+                const onUnauthorized = () => {
+                    setAuthState((prev) => ({ ...prev, authEnabled: true, authenticated: false }));
+                };
+                window.addEventListener('jh-unauthorized', onUnauthorized);
+                return () => window.removeEventListener('jh-unauthorized', onUnauthorized);
+            }, []);
+
+            const handleLogout = async () => {
+                try {
+                    await fetch('/api/auth/logout', { method: 'POST' });
+                } catch { }
+                localStorage.removeItem(JH_TOKEN_KEY);
+                setAuthState((prev) => ({ ...prev, authenticated: false }));
+            };
+
+            if (checking) {
+                return (
+                    <div className="min-h-screen bg-[#070b12] text-slate-300 flex items-center justify-center text-sm gap-2">
+                        <i className="fas fa-circle-notch fa-spin text-emerald-400"></i>
+                        <span>Verificando sessão segura...</span>
+                    </div>
+                );
+            }
+
+            if (authState.authEnabled && !authState.authenticated) {
+                return (
+                    <LoginScreen
+                        onLoginSuccess={({ username, role }) =>
+                            setAuthState({ authEnabled: true, authenticated: true, username, role })
+                        }
+                    />
+                );
+            }
+
+            return <App authState={authState} onLogout={handleLogout} />;
+        }
+
         const root = ReactDOM.createRoot(document.getElementById('root'));
-        root.render(<App />);
+        root.render(<AuthGate />);
     </script>
 </body>
 
