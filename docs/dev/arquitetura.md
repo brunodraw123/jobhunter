@@ -66,7 +66,8 @@ flowchart TB
 | `Services/Filtering/` | `IJobFilterEngine` + `JobFilterEngine`: motor puro e determinístico de triagem (senioridade, stack `.NET`/React, PcD, títulos genéricos e validação ao vivo). |
 | `Services/Resume/` | `IResumeSelector` + `ResumeSelector`: detecção linguística (PT/EN com limpeza de ruído da UI), detecção de stack e mapeamento configurável de currículos (`JobHunter:Resumes`). |
 | `Services/AI/` | `IAiFormAssistant` + `AiFormAssistant` (`Microsoft.Extensions.AI` `IChatClient`), `CandidatePromptBuilder` (100% dinâmico via perfil) e `IAnswerMemoryService` / `AnswerMemoryService` (cache 0 ms + SQL Server `LearnedAnswers`). |
-| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests`, `ResumeSelectorTests`, `AiFormAssistantTests`, `AnswerMemoryAndEvalsTests` — cobrindo filtros, CV, `IChatClient`, memória de respostas e Evals determinísticos de IA). |
+| `Services/Auth/` | `AuthOptions`, `PasswordHashService` (PBKDF2-SHA256 + Salt), `JwtTokenService` (JWT Bearer HMAC-SHA256) e `AuthService` (proteção de APIs, `/docs` e Rate Limiting contra força bruta). |
+| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests`, `ResumeSelectorTests`, `AiFormAssistantTests`, `AnswerMemoryAndEvalsTests`, `AuthServiceTests` — cobrindo filtros, CV, `IChatClient`, memória de respostas, Evals de IA e segurança JWT/PBKDF2). |
 | `Data/JobHunterDbContext.cs` | Contexto EF Core mapeando as 6 tabelas do SQL Server (`JobApplications`, `JobDiagnostics`, `JobSearchQueries`, `JobAuditLogs`, `SavedSearches` e `LearnedAnswers`) e índices únicos. |
 | `Models/*.cs` | Entidades de persistência e modelo `CandidateProfile`. |
 | `wwwroot/index.html` | Painel SPA em React (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria). |

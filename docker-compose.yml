@@ -54,6 +54,11 @@ services:
       Ai__Model: "${AI_MODEL:-deepseek-chat}"
       Cors__AllowedOrigins__0: "http://localhost:5000"
       Cors__AllowedOrigins__1: "${TAILSCALE_ORIGIN:-http://127.0.0.1:5000}"
+      Auth__Enabled: "${AUTH_ENABLED:-false}"
+      Auth__JwtSecret: "${AUTH_JWT_SECRET:-}"
+      Auth__TokenExpirationHours: "${AUTH_TOKEN_EXPIRATION_HOURS:-4}"
+      Auth__AdminUsername: "${AUTH_ADMIN_USERNAME:-admin}"
+      Auth__AdminPasswordHash: "${AUTH_ADMIN_PASSWORD_HASH:-}"
     volumes:
       # Dados pessoais e sessões montados externamente (nunca gravados na imagem)
       - ./CVs:/app/CVs:ro
