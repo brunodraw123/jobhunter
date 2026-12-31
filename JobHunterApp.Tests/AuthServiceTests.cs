@@ -1,8 +1,13 @@
 using System;
+using System.Net;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using JobHunterApp.Services.Auth;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace JobHunterApp.Tests;
@@ -178,5 +183,36 @@ public class AuthServiceTests
 
         Assert.True(httpsCtx.Response.Headers.ContainsKey("Strict-Transport-Security"));
         Assert.False(httpsCtx.Response.Headers.ContainsKey("Cache-Control"));
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_BehindCaddyProxy_RestoresRealIpAndEnablesHsts()
+    {
+        var fwdOptions = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            ForwardLimit = 2
+        };
+        fwdOptions.KnownNetworks.Clear();
+        fwdOptions.KnownProxies.Clear();
+
+        var securityMiddleware = new SecurityHeadersMiddleware(_ => Task.CompletedTask);
+        var forwardedMiddleware = new ForwardedHeadersMiddleware(
+            ctx => securityMiddleware.InvokeAsync(ctx),
+            NullLoggerFactory.Instance,
+            Options.Create(fwdOptions));
+
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Scheme = "http";
+        ctx.Request.Path = "/";
+        ctx.Connection.RemoteIpAddress = IPAddress.Parse("172.18.0.4"); // IP interno do container Caddy
+        ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.42";
+        ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+
+        await forwardedMiddleware.Invoke(ctx);
+
+        Assert.Equal("203.0.113.42", ctx.Connection.RemoteIpAddress?.ToString());
+        Assert.True(ctx.Request.IsHttps);
+        Assert.True(ctx.Response.Headers.ContainsKey("Strict-Transport-Security"));
     }
 }

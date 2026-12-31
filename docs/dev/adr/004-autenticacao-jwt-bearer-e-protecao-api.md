@@ -33,8 +33,9 @@ Com a hospedagem do **JobHunter AI** em containers Docker no servidor Linux case
 5. **Security Headers HTTP (`SecurityHeadersMiddleware`) e Hardening do Kestrel:**
    - Cabeçalho `Server: Kestrel` desativado (`AddServerHeader = false`).
    - Middleware dedicado aplica `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `X-Permitted-Cross-Domain-Policies: none`, `Content-Security-Policy` restritiva, `Cache-Control: no-store` em `/api/*`, `/app/*`, `/swagger/*`, `/logs/*`, `/debug/*`, e `Strict-Transport-Security` (HSTS) automaticamente quando servido via HTTPS.
-6. **Criptografia em trânsito (Etapa 2 planejada):**
-   - O uso de JWT Bearer em rede pública **exige HTTPS (TLS)** — a ser adicionado na Etapa 2 com **Caddy (Let's Encrypt automático) + DuckDNS** na frente do Kestrel.
+6. **Criptografia em trânsito (Caddy HTTPS + DuckDNS + `UseForwardedHeaders`):**
+   - Adicionado `app.UseForwardedHeaders()` no topo do pipeline ASP.NET Core para restaurar o IP real do cliente (`X-Forwarded-For`) e o esquema HTTPS (`X-Forwarded-Proto`), ativando automaticamente `Strict-Transport-Security` (HSTS) e a flag `Secure` no cookie auxiliar.
+   - Adicionados `Caddyfile` (terminação TLS automática via Let's Encrypt com compressão `zstd`/`gzip`) e os serviços opcionais `caddy` (`caddy:2-alpine`) + `duckdns` (`lscr.io/linuxserver/duckdns`) no `docker-compose.yml` sob o profile `https` (`COMPOSE_PROFILES=https`), permitindo trancar a porta `5000` em loopback (`127.0.0.1:5000`).
 
 ---
 

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
@@ -217,13 +218,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 
+// Suporte a Proxy Reverso (Caddy HTTPS na borda): restaura IP real (X-Forwarded-For) e HTTPS (X-Forwarded-Proto)
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 2;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("login", httpContext =>
     {
-        string clientIp = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-            ?? httpContext.Connection.RemoteIpAddress?.ToString()
+        string clientIp = httpContext.Connection.RemoteIpAddress?.ToString()
+            ?? httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
             ?? "unknown";
 
         return RateLimitPartition.GetFixedWindowLimiter(
@@ -289,6 +299,9 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// Deve rodar antes de SecurityHeaders, RateLimiter e Auth para restaurar IP real e Scheme=https vindos do Caddy
+app.UseForwardedHeaders();
 
 // Cabeçalhos HTTP de segurança em todas as respostas (Clickjacking, nosniff, CSP, Referrer, no-store em rotas sensíveis)
 app.UseMiddleware<SecurityHeadersMiddleware>();
