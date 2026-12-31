@@ -24,9 +24,16 @@ Com a hospedagem do **JobHunter AI** em containers Docker no servidor Linux case
    - Adicionado modo CLI `dotnet run -- --hash-password` para geração local de hashes sem expor senhas no Git.
 3. **Proteção contra força bruta (`AddRateLimiter`):**
    - Política particionada por IP no endpoint `POST /api/auth/login`: máximo de **5 tentativas por minuto** (retornando `429 Too Many Requests`).
-4. **Middleware Fail-Closed:**
-   - Quando `Auth:Enabled=true` e devidamente configurado (`JwtSecret >= 32 chars` + `AdminPasswordHash`), qualquer rota `/api/*` (exceto `/api/auth/*`), `/docs` e arquivos sensíveis (`/logs/`, `/debug/`, `*_debug.png`) exige autenticação válida, retornando `401 Unauthorized` por padrão.
-5. **Criptografia em trânsito (Etapa 2 planejada):**
+4. **Middleware Fail-Closed (`ProtectedRoutePolicy`) e Blindagem de Front-end (Camada 1):**
+   - Quando `Auth:Enabled=true` e devidamente configurado (`JwtSecret >= 32 chars` + `AdminPasswordHash`), a política centralizada em `Services/Auth/ProtectedRoutePolicy.cs` bloqueia sem autenticação:
+     - Qualquer `/api/*` (exceto `/api/auth/*`) → `401 Unauthorized`;
+     - O código do painel autenticado (`/app/dashboard.jsx`) → `401 Unauthorized` (a rota pública `/` entrega apenas a casca mínima de Login, sem expor o código do painel nem nomes de endpoints internos no DevTools antes do login);
+     - Swagger (`/swagger` → redireciona para `/`; `/swagger/v1/swagger.json` → `401 Unauthorized`) e Portal `/docs` → redireciona para `/`;
+     - Artefatos sensíveis (`/logs/`, `/debug/`, `/recordings/`, `*_debug.png`, `/step_*`) → `401 Unauthorized`.
+5. **Security Headers HTTP (`SecurityHeadersMiddleware`) e Hardening do Kestrel:**
+   - Cabeçalho `Server: Kestrel` desativado (`AddServerHeader = false`).
+   - Middleware dedicado aplica `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `X-Permitted-Cross-Domain-Policies: none`, `Content-Security-Policy` restritiva, `Cache-Control: no-store` em `/api/*`, `/app/*`, `/swagger/*`, `/logs/*`, `/debug/*`, e `Strict-Transport-Security` (HSTS) automaticamente quando servido via HTTPS.
+6. **Criptografia em trânsito (Etapa 2 planejada):**
    - O uso de JWT Bearer em rede pública **exige HTTPS (TLS)** — a ser adicionado na Etapa 2 com **Caddy (Let's Encrypt automático) + DuckDNS** na frente do Kestrel.
 
 ---
