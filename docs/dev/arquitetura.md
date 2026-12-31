@@ -66,11 +66,12 @@ flowchart TB
 | `Services/Filtering/` | `IJobFilterEngine` + `JobFilterEngine`: motor puro e determinístico de triagem (senioridade, stack `.NET`/React, PcD, títulos genéricos e validação ao vivo). |
 | `Services/Resume/` | `IResumeSelector` + `ResumeSelector`: detecção linguística (PT/EN com limpeza de ruído da UI), detecção de stack e mapeamento configurável de currículos (`JobHunter:Resumes`). |
 | `Services/AI/` | `IAiFormAssistant` + `AiFormAssistant` (`Microsoft.Extensions.AI` `IChatClient`), `CandidatePromptBuilder` (100% dinâmico via perfil) e `IAnswerMemoryService` / `AnswerMemoryService` (cache 0 ms + SQL Server `LearnedAnswers`). |
-| `Services/Auth/` | `AuthOptions`, `PasswordHashService` (PBKDF2-SHA256 + Salt), `JwtTokenService` (JWT Bearer HMAC-SHA256) e `AuthService` (proteção de APIs, `/docs` e Rate Limiting contra força bruta). |
-| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests`, `ResumeSelectorTests`, `AiFormAssistantTests`, `AnswerMemoryAndEvalsTests`, `AuthServiceTests` — cobrindo filtros, CV, `IChatClient`, memória de respostas, Evals de IA e segurança JWT/PBKDF2). |
+| `Services/Auth/` | `AuthOptions`, `PasswordHashService` (PBKDF2-SHA256 + Salt), `JwtTokenService` (JWT Bearer HMAC-SHA256), `AuthService`, `ProtectedRoutePolicy` (Fail-Closed para `/api/*`, `/app/*`, `/swagger/*`, `/docs/*` e artefatos) e `SecurityHeadersMiddleware` (CSP, Clickjacking, nosniff, Referrer, no-store e HSTS). |
+| `JobHunterApp.Tests/` | Suíte de testes automatizados em **xUnit** (`JobFilterEngineTests`, `ResumeSelectorTests`, `AiFormAssistantTests`, `AnswerMemoryAndEvalsTests`, `AuthServiceTests` — cobrindo filtros, CV, `IChatClient`, memória de respostas, Evals de IA e segurança JWT/PBKDF2/Headers). |
 | `Data/JobHunterDbContext.cs` | Contexto EF Core mapeando as 6 tabelas do SQL Server (`JobApplications`, `JobDiagnostics`, `JobSearchQueries`, `JobAuditLogs`, `SavedSearches` e `LearnedAnswers`) e índices únicos. |
 | `Models/*.cs` | Entidades de persistência e modelo `CandidateProfile`. |
-| `wwwroot/index.html` | Painel SPA em React (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria). |
+| `wwwroot/index.html` | Casca pública enxuta de autenticação (`LoginScreen` + `AuthGate` + interceptor JWT Bearer); só solicita o painel após login válido. |
+| `wwwroot/app/dashboard.jsx` | Painel SPA em React protegido por autenticação (controles de execução, Super Filtros, Links Salvos, fila, tabela de vagas, gráficos e auditoria — bloqueado com `401` para visitantes anônimos). |
 | `wwwroot/docs/index.html` | Portal web de documentação viva renderizando `docs/**/*.md` com Mermaid e alternância Usuário/Desenvolvedor. |
 | `docs/` | Documentação *Docs-as-Code* separada em `user/`, `dev/` e `dev/adr/`. |
 | `AGENTS.md` e `.agents/` | Customizações de Engenharia Assistida por IA: **Rules** (`privacy`, `living-docs`, `git-commits`) e **Skills** (`audit-filters-health`, `check-linkedin-health`, `debug-linkedin-dom`, `debug-failed-apply`, `solid-refactor-step`). |

@@ -38,7 +38,8 @@ services:
     # Essencial para o Chromium não sofrer crash por falta de /dev/shm no Docker
     shm_size: "1gb"
     ports:
-      - "5000:5000"
+      # Em produção com Caddy HTTPS (COMPOSE_PROFILES=https), defina APP_HTTP_BIND=127.0.0.1:5000 no .env
+      - "${APP_HTTP_BIND:-5000}:5000"
     environment:
       ASPNETCORE_URLS: "http://+:5000"
       ConnectionStrings__DefaultConnection: "Server=jobhunter-db,1433;Database=JobHunterDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;"
@@ -54,6 +55,7 @@ services:
       Ai__Model: "${AI_MODEL:-deepseek-chat}"
       Cors__AllowedOrigins__0: "http://localhost:5000"
       Cors__AllowedOrigins__1: "${TAILSCALE_ORIGIN:-http://127.0.0.1:5000}"
+      Cors__AllowedOrigins__2: "${PUBLIC_ORIGIN:-https://localhost}"
       Auth__Enabled: "${AUTH_ENABLED:-false}"
       Auth__JwtSecret: "${AUTH_JWT_SECRET:-}"
       Auth__TokenExpirationHours: "${AUTH_TOKEN_EXPIRATION_HOURS:-4}"
@@ -67,5 +69,44 @@ services:
       - ./wwwroot/logs:/app/wwwroot/logs
       - ./wwwroot/debug:/app/wwwroot/debug
 
+  # ===========================================================================
+  # Proxy Reverso HTTPS Automático (Let's Encrypt) — Ativado com COMPOSE_PROFILES=https
+  # ===========================================================================
+  caddy:
+    image: caddy:2-alpine
+    container_name: jobhunter-caddy
+    restart: unless-stopped
+    profiles: ["https"]
+    depends_on:
+      - jobhunter-app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PUBLIC_DOMAIN: "${PUBLIC_DOMAIN:-localhost}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # ===========================================================================
+  # Atualizador Dinâmico de IP (DuckDNS) — Ativado com COMPOSE_PROFILES=https
+  # ===========================================================================
+  duckdns:
+    image: lscr.io/linuxserver/duckdns:latest
+    container_name: jobhunter-duckdns
+    restart: unless-stopped
+    profiles: ["https"]
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "America/Sao_Paulo"
+      SUBDOMAINS: "${DUCKDNS_SUBDOMAIN:-}"
+      TOKEN: "${DUCKDNS_TOKEN:-}"
+      LOG_FILE: "false"
+
 volumes:
   sqlserver_data:
+  caddy_data:
+  caddy_config:

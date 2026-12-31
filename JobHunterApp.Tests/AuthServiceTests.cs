@@ -1,6 +1,13 @@
 using System;
+using System.Net;
 using System.Security.Claims;
+using System.Threading.Tasks;
 using JobHunterApp.Services.Auth;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace JobHunterApp.Tests;
@@ -127,5 +134,85 @@ public class AuthServiceTests
         };
         Assert.False(disabled.IsConfigured);
         Assert.Equal(4, new AuthOptions().TokenExpirationHours);
+    }
+
+    [Theory]
+    [InlineData("/", RouteProtectionMode.Public)]
+    [InlineData("/index.html", RouteProtectionMode.Public)]
+    [InlineData("/favicon.svg", RouteProtectionMode.Public)]
+    [InlineData("/api/auth/login", RouteProtectionMode.Public)]
+    [InlineData("/api/auth/status", RouteProtectionMode.Public)]
+    [InlineData("/api/applications", RouteProtectionMode.RequireAuthJson)]
+    [InlineData("/app/dashboard.jsx", RouteProtectionMode.RequireAuthJson)]
+    [InlineData("/swagger/v1/swagger.json", RouteProtectionMode.RequireAuthJson)]
+    [InlineData("/swagger", RouteProtectionMode.RequireAuthRedirect)]
+    [InlineData("/swagger/index.html", RouteProtectionMode.RequireAuthRedirect)]
+    [InlineData("/docs", RouteProtectionMode.RequireAuthRedirect)]
+    [InlineData("/docs/index.html", RouteProtectionMode.RequireAuthRedirect)]
+    [InlineData("/logs/execution.log", RouteProtectionMode.RequireAuthJson)]
+    [InlineData("/debug/failures/fail.png", RouteProtectionMode.RequireAuthJson)]
+    [InlineData("/step_1.png", RouteProtectionMode.RequireAuthJson)]
+    public void ProtectedRoutePolicy_ClassifiesRoutesCorrectly(string path, RouteProtectionMode expected)
+    {
+        Assert.Equal(expected, ProtectedRoutePolicy.Evaluate(path));
+    }
+
+    [Fact]
+    public async Task SecurityHeadersMiddleware_AppliesDefenseInDepthHeadersAndConditionalHsts()
+    {
+        var middleware = new SecurityHeadersMiddleware(_ => Task.CompletedTask);
+
+        // Cenário 1: HTTP em rota protegida (/app/dashboard.jsx) -> sem HSTS, com no-store
+        var httpCtx = new DefaultHttpContext();
+        httpCtx.Request.Scheme = "http";
+        httpCtx.Request.Path = "/app/dashboard.jsx";
+        await middleware.InvokeAsync(httpCtx);
+
+        Assert.Equal("nosniff", httpCtx.Response.Headers["X-Content-Type-Options"].ToString());
+        Assert.Equal("DENY", httpCtx.Response.Headers["X-Frame-Options"].ToString());
+        Assert.Equal("no-referrer", httpCtx.Response.Headers["Referrer-Policy"].ToString());
+        Assert.Contains("frame-ancestors 'none'", httpCtx.Response.Headers["Content-Security-Policy"].ToString());
+        Assert.Contains("no-store", httpCtx.Response.Headers["Cache-Control"].ToString());
+        Assert.False(httpCtx.Response.Headers.ContainsKey("Strict-Transport-Security"));
+
+        // Cenário 2: HTTPS em rota pública (/) -> ativa HSTS automaticamente
+        var httpsCtx = new DefaultHttpContext();
+        httpsCtx.Request.Scheme = "https";
+        httpsCtx.Request.Path = "/";
+        await middleware.InvokeAsync(httpsCtx);
+
+        Assert.True(httpsCtx.Response.Headers.ContainsKey("Strict-Transport-Security"));
+        Assert.False(httpsCtx.Response.Headers.ContainsKey("Cache-Control"));
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_BehindCaddyProxy_RestoresRealIpAndEnablesHsts()
+    {
+        var fwdOptions = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            ForwardLimit = 2
+        };
+        fwdOptions.KnownNetworks.Clear();
+        fwdOptions.KnownProxies.Clear();
+
+        var securityMiddleware = new SecurityHeadersMiddleware(_ => Task.CompletedTask);
+        var forwardedMiddleware = new ForwardedHeadersMiddleware(
+            ctx => securityMiddleware.InvokeAsync(ctx),
+            NullLoggerFactory.Instance,
+            Options.Create(fwdOptions));
+
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Scheme = "http";
+        ctx.Request.Path = "/";
+        ctx.Connection.RemoteIpAddress = IPAddress.Parse("172.18.0.4"); // IP interno do container Caddy
+        ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.42";
+        ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+
+        await forwardedMiddleware.Invoke(ctx);
+
+        Assert.Equal("203.0.113.42", ctx.Connection.RemoteIpAddress?.ToString());
+        Assert.True(ctx.Request.IsHttps);
+        Assert.True(ctx.Response.Headers.ContainsKey("Strict-Transport-Security"));
     }
 }

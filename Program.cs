@@ -6,8 +6,11 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -141,6 +144,9 @@ if (args.Contains("--login-indeed"))
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Oculta o cabeçalho "Server: Kestrel" para não expor tecnologia/versão do servidor web
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
 // Configurar Banco de Dados SQL Server
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") 
     ?? "Server=localhost;Database=JobHunterDb;Integrated Security=True;TrustServerCertificate=True;";
@@ -212,13 +218,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 
+// Suporte a Proxy Reverso (Caddy HTTPS na borda): restaura IP real (X-Forwarded-For) e HTTPS (X-Forwarded-Proto)
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 2;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("login", httpContext =>
     {
-        string clientIp = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-            ?? httpContext.Connection.RemoteIpAddress?.ToString()
+        string clientIp = httpContext.Connection.RemoteIpAddress?.ToString()
+            ?? httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
             ?? "unknown";
 
         return RateLimitPartition.GetFixedWindowLimiter(
@@ -285,36 +300,32 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+// Deve rodar antes de SecurityHeaders, RateLimiter e Auth para restaurar IP real e Scheme=https vindos do Caddy
+app.UseForwardedHeaders();
+
+// Cabeçalhos HTTP de segurança em todas as respostas (Clickjacking, nosniff, CSP, Referrer, no-store em rotas sensíveis)
+app.UseMiddleware<SecurityHeadersMiddleware>();
+
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 // Middleware de Proteção Fail-Closed (quando Auth:Enabled=true e configurado):
-// Bloqueia qualquer /api/* (exceto /api/auth/*), /docs e arquivos sensíveis sem JWT válido.
+// Bloqueia /api/* (exceto /api/auth/*), /app/* (painel), /swagger/*, /docs/* e artefatos sensíveis sem JWT válido.
 app.Use(async (context, next) =>
 {
-    if (authOptions.IsConfigured)
+    if (authOptions.IsConfigured && !(context.User.Identity?.IsAuthenticated ?? false))
     {
-        string path = context.Request.Path.Value ?? "";
-        bool isAuthEndpoint = path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase);
-        bool isProtectedApi = path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) && !isAuthEndpoint;
-        bool isProtectedDocs = path.Equals("/docs", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/docs/", StringComparison.OrdinalIgnoreCase);
-        bool isSensitiveStatic = path.StartsWith("/logs/", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/debug/", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/recordings/", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith("_debug.png", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/step_", StringComparison.OrdinalIgnoreCase);
-
-        if ((isProtectedApi || isProtectedDocs || isSensitiveStatic) &&
-            !(context.User.Identity?.IsAuthenticated ?? false))
+        var protection = ProtectedRoutePolicy.Evaluate(context.Request.Path.Value);
+        if (protection == RouteProtectionMode.RequireAuthRedirect)
         {
-            if (isProtectedDocs)
-            {
-                context.Response.Redirect("/");
-                return;
-            }
+            context.Response.Redirect("/");
+            return;
+        }
 
+        if (protection == RouteProtectionMode.RequireAuthJson)
+        {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.ContentType = "application/json";
             await context.Response.WriteAsJsonAsync(new
@@ -336,7 +347,12 @@ app.UseSwaggerUI(c =>
     c.DocumentTitle = "JobHunter AI — Swagger / OpenAPI";
 });
 app.UseDefaultFiles();
-app.UseStaticFiles();
+var staticContentTypes = new FileExtensionContentTypeProvider();
+staticContentTypes.Mappings[".jsx"] = "text/javascript; charset=utf-8";
+app.UseStaticFiles(new StaticFileOptions
+{
+    ContentTypeProvider = staticContentTypes
+});
 
 // =========================================================================
 // 0. ENDPOINTS DE AUTENTICAÇÃO (JWT BEARER + RATE LIMITING)

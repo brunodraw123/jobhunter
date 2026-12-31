@@ -122,6 +122,15 @@ docker compose up -d --build
 ```
 > **Login em servidor sem interface gráfica:** realize o login normalmente no PC principal (com tela) e copie o arquivo `linkedin_state.json` atualizado para a pasta mapeada no servidor Linux. O container Chromium *headless* reaproveita a sessão automaticamente.
 
+### Acesso Remoto com HTTPS Automático (Caddy + DuckDNS)
+Para expor o servidor Linux com HTTPS válido (Let's Encrypt) e atualização automática de IP dinâmico:
+1. No `.env` do servidor (ignorado pelo Git), habilite `AUTH_ENABLED=true` (com segredo JWT + hash PBKDF2) e ative o profile `https`:
+   - `COMPOSE_PROFILES=https`
+   - `APP_HTTP_BIND=127.0.0.1:5000` (tranca a porta HTTP 5000 localmente, forçando todo acesso externo a passar pelo Caddy)
+   - `PUBLIC_DOMAIN`, `PUBLIC_ORIGIN`, `DUCKDNS_SUBDOMAIN` e `DUCKDNS_TOKEN`
+2. No firewall (`ufw`) do servidor, libere apenas `80/tcp` e `443/tcp` para a internet (mantendo `22` e `1433` restritos à LAN) e configure Port Forwarding das portas `80` e `443` no roteador para o servidor.
+3. Execute `docker compose up -d --build` — os containers `jobhunter-caddy` e `jobhunter-duckdns` sobem automaticamente ao lado do app e do SQL Server.
+
 ---
 
 ## 6. Checklist de Segurança antes de Commits
